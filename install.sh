@@ -3,15 +3,27 @@
 # Candies Sing-box 多协议部署脚本
 # Author  : Candies-Sven
 # Repo    : https://github.com/candies-sven-007/proxy
-# 更新    : 管理面板新增“添加新协议”功能（2026-11-17，不重装、不动已有节点）
+# 更新    : P0 安全修复（2026-12-23）：凭据文件权限、缓存不再 source 执行、安装覆盖前备份且校验失败回滚
 # =============================================================
 set -euo pipefail
+umask 077
 
 # -----------------------
 # 彩色输出函数
 info() { echo -e "\033[1;34m[Candies-INFO]\033[0m $*"; }
 warn() { echo -e "\033[1;33m[Candies-WARN]\033[0m $*"; }
 err()  { echo -e "\033[1;31m[Candies-ERR]\033[0m $*" >&2; }
+
+# 凭据文件权限收紧（目录 700、文件 600），已有安装也一并修正
+secure_perms() {
+    mkdir -p /etc/sing-box/certs 2>/dev/null || true
+    chmod 700 /etc/sing-box /etc/sing-box/certs 2>/dev/null || true
+    chmod 600 /etc/sing-box/config.json /etc/sing-box/config.json.bak \
+        /etc/sing-box/.config_cache /etc/sing-box/.protocols \
+        /etc/sing-box/.reality_pub /etc/sing-box/.reality_sid \
+        /etc/sing-box/certs/privkey.pem /etc/sing-box/certs/fullchain.pem 2>/dev/null || true
+}
+
 
 # -----------------------
 # 检测系统类型
@@ -38,6 +50,7 @@ detect_os() {
 
 detect_os
 info "检测到系统: $OS (${OS_ID:-unknown})"
+secure_perms
 
 # -----------------------
 # 检查 root 权限
@@ -119,6 +132,10 @@ rand_uuid() {
 # 配置节点名称后缀
 echo "请输入节点名称(留空则默认议名):"
 read -r user_name
+if [[ -n "$user_name" && ! "$user_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    err "节点名称只能包含字母、数字、点、下划线和连字符"
+    exit 1
+fi
 if [[ -n "$user_name" ]]; then
     suffix="-${user_name}"
     echo "$suffix" > /root/node_names.txt
@@ -340,6 +357,10 @@ echo ""
 echo "请输入节点连接 IP 或 DDNS域名(留空默认出口IP):"
 read -r CUSTOM_IP
 CUSTOM_IP="$(echo "$CUSTOM_IP" | tr -d '[:space:]')"
+if [[ -n "$CUSTOM_IP" && ! "$CUSTOM_IP" =~ ^[A-Za-z0-9._:-]+$ ]]; then
+    err "连接 IP/域名格式无效: $CUSTOM_IP"
+    exit 1
+fi
 
 # 如果用户选择了 Reality 协议，询问 server_name(SNI)
 REALITY_SNI=""
@@ -348,6 +369,10 @@ if $ENABLE_REALITY || $ENABLE_ANYTLS; then
     echo "请输入 Reality 的 SNI(留空默认 addons.mozilla.org):"
     read -r REALITY_SNI
     REALITY_SNI="$(echo "${REALITY_SNI:-addons.mozilla.org}" | tr -d '[:space:]')"
+    if [[ ! "$REALITY_SNI" =~ ^[A-Za-z0-9.-]+$ ]]; then
+        err "SNI 格式无效: $REALITY_SNI"
+        exit 1
+    fi
 else
     # 也设默认，方便后续统一处理（若未选 reality，也写入缓存以便 sb 读取）
     REALITY_SNI="addons.mozilla.org"
@@ -608,10 +633,17 @@ create_config() {
     info "生成配置文件: $CONFIG_PATH"
 
     mkdir -p "$(dirname "$CONFIG_PATH")"
+    secure_perms
+    # 覆盖前备份现有配置（带时间戳，保留最近一份 .bak 供回滚）
+    if [ -f "$CONFIG_PATH" ]; then
+        cp -a "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+        cp -a "$CONFIG_PATH" "${CONFIG_PATH}.bak.$(date +%Y%m%d%H%M%S)"
+        info "已备份现有配置: ${CONFIG_PATH}.bak"
+    fi
 
     # 构建 inbounds 内容（使用临时文件避免字符串处理问题）
-    local TEMP_INBOUNDS="/tmp/singbox_inbounds_$.json"
-    > "$TEMP_INBOUNDS"
+    local TEMP_INBOUNDS
+    TEMP_INBOUNDS=$(mktemp /tmp/singbox_inbounds.XXXXXX.json)
     
     local need_comma=false
     
@@ -863,9 +895,17 @@ CONFIG_TAIL
 
     rm -f "$TEMP_INBOUNDS"
 
-    sing-box check -c "$CONFIG_PATH" >/dev/null 2>&1 \
-       && info "配置文件验证通过" \
-       || warn "配置文件验证失败,但继续执行"
+    if sing-box check -c "$CONFIG_PATH" >/dev/null 2>&1; then
+        info "配置文件验证通过"
+    else
+        err "配置文件验证失败，已中止"
+        if [ -f "${CONFIG_PATH}.bak" ]; then
+            cp -a "${CONFIG_PATH}.bak" "$CONFIG_PATH"
+            err "已回滚到备份配置: ${CONFIG_PATH}.bak"
+        fi
+        exit 1
+    fi
+    secure_perms
 
     # 保存配置缓存（追加/覆盖）
     cat > /etc/sing-box/.config_cache <<CACHEEOF
@@ -1159,10 +1199,22 @@ info "正在创建 candies-sb 管理面板: $SB_PATH"
 cat > "$SB_PATH" <<'SB_SCRIPT'
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 info() { echo -e "\033[1;34m[Candies-INFO]\033[0m $*"; }
 warn() { echo -e "\033[1;33m[Candies-WARN]\033[0m $*"; }
 err()  { echo -e "\033[1;31m[Candies-ERR]\033[0m $*" >&2; }
+
+# 凭据文件权限收紧（目录 700、文件 600），已有安装也一并修正
+secure_perms() {
+    mkdir -p /etc/sing-box/certs 2>/dev/null || true
+    chmod 700 /etc/sing-box /etc/sing-box/certs 2>/dev/null || true
+    chmod 600 /etc/sing-box/config.json /etc/sing-box/config.json.bak \
+        /etc/sing-box/.config_cache /etc/sing-box/.protocols \
+        /etc/sing-box/.reality_pub /etc/sing-box/.reality_sid \
+        /etc/sing-box/certs/privkey.pem /etc/sing-box/certs/fullchain.pem 2>/dev/null || true
+}
+
 
 CONFIG_PATH="/etc/sing-box/config.json"
 CACHE_FILE="/etc/sing-box/.config_cache"
@@ -1218,21 +1270,33 @@ url_encode() {
 
 # 读取配置
 read_config() {
+    secure_perms
     if [ ! -f "$CONFIG_PATH" ]; then
         err "未找到配置文件: $CONFIG_PATH"
         return 1
     fi
 
-    # 优先加载 .protocols 文件（确认协议标记）
+    # 加载 .protocols / .config_cache：逐行解析白名单键，绝不 source 执行文件内容
     PROTOCOL_FILE="/etc/sing-box/.protocols"
-    if [ -f "$PROTOCOL_FILE" ]; then
-        . "$PROTOCOL_FILE"
-    fi
-
-    # 加载缓存文件（包含端口密码等详细配置）
-    if [ -f "$CACHE_FILE" ]; then
-        . "$CACHE_FILE"
-    fi
+    load_kv_file() {
+        local file="$1" line k v
+        [ -f "$file" ] || return 0
+        while IFS= read -r line || [ -n "$line" ]; do
+            k="${line%%=*}"; v="${line#*=}"
+            [ "$k" = "$line" ] && continue
+            case "$k" in
+                ENABLE_SS|ENABLE_HY2|ENABLE_TUIC|ENABLE_REALITY|ENABLE_ANYTLS|ENABLE_VLESS_TLS|ENABLE_ANYTLS_TLS|\
+                SS_PORT|SS_PSK|SS_METHOD|HY2_PORT|HY2_PSK|HY2_OBFS|HY2_OBFS_PSK|\
+                TUIC_PORT|TUIC_UUID|TUIC_PSK|TUIC_CC|\
+                REALITY_PORT|REALITY_UUID|REALITY_PK|REALITY_SID|REALITY_PUB|REALITY_SNI|\
+                VLESS_TLS_PORT|VLESS_TLS_UUID|ANYTLS_PORT|ANYTLS_USER|ANYTLS_PSK|\
+                ANYTLS_TLS_PORT|ANYTLS_TLS_USER|ANYTLS_TLS_PSK|CUSTOM_IP)
+                    printf -v "$k" '%s' "$v" ;;
+            esac
+        done < "$file"
+    }
+    load_kv_file "$PROTOCOL_FILE"
+    load_kv_file "$CACHE_FILE"
 
     # 确保有默认值（新变体开关默认 false，保持旧配置兼容）
     REALITY_SNI="${REALITY_SNI:-addons.mozilla.org}"
@@ -1496,6 +1560,11 @@ ensure_reality_keys() {
         return 1
     fi
     read -p "请输入 Reality 的 SNI(留空默认 addons.mozilla.org): " sni_input
+    sni_input="$(echo "$sni_input" | tr -d '[:space:]')"
+    if [[ -n "$sni_input" && ! "$sni_input" =~ ^[A-Za-z0-9.-]+$ ]]; then
+        err "SNI 格式无效: $sni_input"
+        return 1
+    fi
     REALITY_SNI="$(echo "${sni_input:-addons.mozilla.org}" | tr -d '[:space:]')"
     mkdir -p /etc/sing-box
     echo -n "$REALITY_PUB" > /etc/sing-box/.reality_pub
@@ -1602,8 +1671,10 @@ action_add_protocol() {
     cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
     info "已备份现有配置: ${CONFIG_PATH}.bak"
 
-    local new_inbounds_file="/tmp/singbox_new_inbounds_$$.json"
-    local one_file="/tmp/sb_new_one_$$.json"
+    local new_inbounds_file
+    new_inbounds_file=$(mktemp /tmp/singbox_new_inbounds.XXXXXX.json)
+    local one_file
+    one_file=$(mktemp /tmp/sb_new_one.XXXXXX.json)
     echo "[]" > "$new_inbounds_file"
 
     local port method psk uuid m obfs_psk cc xpath
@@ -2055,13 +2126,14 @@ action_generate_relay() {
     fi
 
     PUBLIC_IP="$INBOUND_IP"
-    RELAY_SCRIPT="/tmp/relay-install.sh"
+    RELAY_SCRIPT=$(mktemp /tmp/relay-install.XXXXXX.sh)
     
     info "正在生成线路机脚本: $RELAY_SCRIPT"
     
     cat > "$RELAY_SCRIPT" <<'RELAY_EOF'
 #!/usr/bin/env bash
 set -euo pipefail
+umask 077
 
 info() { echo -e "\033[1;34m[Candies-INFO]\033[0m $*"; }
 err()  { echo -e "\033[1;31m[Candies-ERR]\033[0m $*" >&2; }
@@ -2210,8 +2282,8 @@ RELAY_EOF
     echo "----------------------------------------"
     echo ""
     info "在线路机执行命令示例："
-    echo "   nano /tmp/relay-install.sh 保存后执行"
-    echo "   chmod +x /tmp/relay-install.sh && bash /tmp/relay-install.sh"
+    echo "   nano $RELAY_SCRIPT 保存后执行"
+    echo "   chmod +x $RELAY_SCRIPT && bash $RELAY_SCRIPT"
     echo ""
     info "复制执行完成后，即可在线路机完成 sing-box 中转节点部署。"
 }
@@ -2364,7 +2436,7 @@ action_uninstall_protocol() {
         fi
         mv "${CONFIG_PATH}.tmp" "$CONFIG_PATH"
         flag=$(tag_to_flag "$tag")
-        eval "$flag=false"
+        printf -v "$flag" '%s' false
         keys=$(tag_cache_keys "$tag")
         for k in $keys; do
             del_cache_key "$k"
@@ -2456,7 +2528,7 @@ action_restore_protocol() {
         fi
         mv "${CONFIG_PATH}.tmp" "$CONFIG_PATH"
         flag=$(tag_to_flag "$tag")
-        eval "$flag=true"
+        printf -v "$flag" '%s' true
         # 恢复缓存（端口若改了，同步改 *_PORT 键）
         cache_keys=$(jq -r '.cache | keys[]' "$f" 2>/dev/null)
         for k in $cache_keys; do
