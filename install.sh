@@ -2,8 +2,8 @@
 # =============================================================
 # Candies Sing-box 多协议部署脚本
 # Author  : Candies-Sven
-# Repo    : https://github.com/candies-sven-007/proxy
-# 更新    : P0 安全修复（2026-12-23）：凭据文件权限、缓存不再 source 执行、安装覆盖前备份且校验失败回滚
+# Repo    : https://github.com/candies-sven-007/Candies-Sing-Box
+# 更新    : P0/P1/P2 修复（2026-12-23）：权限/注入/回滚、SS密钥长度、端口校验、版本锁定、flock、多代备份、systemd加固、IPv6探测
 # =============================================================
 set -euo pipefail
 umask 077
@@ -22,6 +22,29 @@ secure_perms() {
         /etc/sing-box/.config_cache /etc/sing-box/.protocols \
         /etc/sing-box/.reality_pub /etc/sing-box/.reality_sid \
         /etc/sing-box/certs/privkey.pem /etc/sing-box/certs/fullchain.pem 2>/dev/null || true
+}
+
+# sing-box 版本锁定（可用 SINGBOX_VERSION=x.y.z 覆盖，=latest 不锁定）
+SINGBOX_VERSION="${SINGBOX_VERSION:-1.14.10}"
+
+# 防并发：同一时间只允许一个安装器/面板实例改配置
+acquire_lock() {
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>/run/candies-sb.lock
+        if ! flock -n 9; then
+            err "已有另一个安装器/面板实例在运行，请等它结束"
+            exit 1
+        fi
+    fi
+}
+
+# 多代备份：.bak 供回滚 + 时间戳份保留最近 5 份
+backup_config() {
+    [ -f /etc/sing-box/config.json ] || return 0
+    cp -a /etc/sing-box/config.json /etc/sing-box/config.json.bak
+    cp -a /etc/sing-box/config.json "/etc/sing-box/config.json.bak.$(date +%Y%m%d%H%M%S)"
+    { ls -t /etc/sing-box/config.json.bak.20* 2>/dev/null || true; } | tail -n +6 | while read -r f; do rm -f "$f"; done || true
+    secure_perms
 }
 
 
@@ -63,6 +86,7 @@ check_root() {
 }
 
 check_root
+acquire_lock
 
 # -----------------------
 # 安装依赖
@@ -112,9 +136,17 @@ rand_port() {
 
 # 生成随机密码
 rand_pass() {
-    local pass
-    pass=$(openssl rand -base64 16 2>/dev/null | tr -d '\n\r') || pass=$(head -c 16 /dev/urandom | base64 2>/dev/null | tr -d '\n\r')
+    local bytes="${1:-16}" pass
+    pass=$(openssl rand -base64 "$bytes" 2>/dev/null | tr -d '\n\r') || pass=$(head -c "$bytes" /dev/urandom | base64 2>/dev/null | tr -d '\n\r')
     echo "$pass"
+}
+
+# SS 2022 版密钥长度必须与加密方式匹配：aes-128=16字节，aes-256/chacha=32字节
+ss_psk_for_method() {
+    case "$1" in
+        2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305) rand_pass 32 ;;
+        *) rand_pass 16 ;;
+    esac
 }
 
 # 生成UUID
@@ -392,24 +424,27 @@ if [ -f /etc/sing-box/.config_cache ]; then
 fi
 mv /etc/sing-box/.config_cache.tmp /etc/sing-box/.config_cache || true
 
-# -----------------------
-# 生成随机端口
-rand_port() {
-    shuf -i 10000-60000 -n 1 2>/dev/null || echo $((RANDOM % 50001 + 10000))
-}
-
-# 生成随机密码
-rand_pass() {
-    openssl rand -base64 16 | tr -d '\n\r' || head -c 16 /dev/urandom | base64 | tr -d '\n\r'
-}
-
-# 生成UUID
-rand_uuid() {
-    cat /proc/sys/kernel/random/uuid
-}
+# rand_port / rand_pass / rand_uuid 已在脚本前部定义，此处不重复定义
 
 # -----------------------
 # 配置端口和密码
+# 初始安装端口校验：范围、协议间重复、系统占用
+validate_initial_ports() {
+    local seen=" " pair name port
+    for pair in "$@"; do
+        name="${pair%%:*}"; port="${pair#*:}"
+        [ -n "$port" ] || continue
+        if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1 ] || [ "$port" -gt 65535 ]; then
+            err "$name 端口无效: $port（须为 1-65535）"; exit 1
+        fi
+        case "$seen" in *" $port "*) err "端口重复: $port 被多个协议使用"; exit 1 ;; esac
+        seen="$seen$port "
+        if command -v ss >/dev/null 2>&1 && ss -tuln 2>/dev/null | grep -q ":${port} "; then
+            err "$name 端口 $port 已被系统其他服务占用"; exit 1
+        fi
+    done
+}
+
 get_config() {
     info "开始配置端口和密码..."
     
@@ -421,7 +456,7 @@ get_config() {
             read -p "请输入 SS 端口(留空则随机 10000-60000): " USER_PORT_SS
             PORT_SS="${USER_PORT_SS:-$(rand_port)}"
         fi
-        PSK_SS=$(rand_pass)
+        PSK_SS=$(ss_psk_for_method "$SS_METHOD")
         info "SS 端口: $PORT_SS"
         info "SS 加密方式: $SS_METHOD"
         info "SS 密码已自动生成"
@@ -504,6 +539,10 @@ get_config() {
         info "AnyTLS TLS 密码已自动生成"
     fi
 
+    validate_initial_ports \
+        "SS:${PORT_SS:-}" "HY2:${PORT_HY2:-}" "TUIC:${PORT_TUIC:-}" \
+        "VLESS-Reality:${PORT_REALITY:-}" "VLESS-TLS:${PORT_VLESS_TLS:-}" \
+        "AnyTLS-Reality:${PORT_ANYTLS:-}" "AnyTLS-TLS:${PORT_ANYTLS_TLS:-}"
     info "配置完成，继续安装..."
 }
 
@@ -525,19 +564,14 @@ install_singbox() {
     fi
 
     case "$OS" in
-        alpine)
-            info "使用 Edge 仓库安装 sing-box"
-            apk update || { err "apk update 失败"; exit 1; }
-            apk add --repository=http://dl-cdn.alpinelinux.org/alpine/edge/community sing-box || {
-                err "sing-box 安装失败"
-                exit 1
-            }
-            ;;
-        debian|redhat)
-            bash <(curl -fsSL https://sing-box.app/install.sh) || {
-                err "sing-box 安装失败"
-                exit 1
-            }
+        alpine|debian|redhat)
+            if [ "$SINGBOX_VERSION" = "latest" ]; then
+                info "安装 sing-box 最新版（未锁定）"
+                bash <(curl -fsSL https://sing-box.app/install.sh) || { err "sing-box 安装失败"; exit 1; }
+            else
+                info "安装 sing-box 锁定版本: $SINGBOX_VERSION"
+                bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION" || { err "sing-box 安装失败"; exit 1; }
+            fi
             ;;
         *)
             err "未支持的系统,无法安装 sing-box"
@@ -613,7 +647,7 @@ generate_cert() {
           -keyout /etc/sing-box/certs/privkey.pem \
           -out /etc/sing-box/certs/fullchain.pem \
           -days 3650 \
-          -subj "/CN=www.bing.com" || {
+          -subj "/CN=www.bing.com" -addext "subjectAltName=DNS:www.bing.com" || {
             err "证书生成失败"
             exit 1
         }
@@ -636,9 +670,8 @@ create_config() {
     secure_perms
     # 覆盖前备份现有配置（带时间戳，保留最近一份 .bak 供回滚）
     if [ -f "$CONFIG_PATH" ]; then
-        cp -a "$CONFIG_PATH" "${CONFIG_PATH}.bak"
-        cp -a "$CONFIG_PATH" "${CONFIG_PATH}.bak.$(date +%Y%m%d%H%M%S)"
-        info "已备份现有配置: ${CONFIG_PATH}.bak"
+        backup_config
+        info "已备份现有配置: ${CONFIG_PATH}.bak（另保留最近 5 份时间戳备份）"
     fi
 
     # 构建 inbounds 内容（使用临时文件避免字符串处理问题）
@@ -1044,6 +1077,15 @@ ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10s
 LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box /var/log
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LockPersonality=true
+RestrictRealtime=true
 
 [Install]
 WantedBy=multi-user.target
@@ -1104,9 +1146,19 @@ else
 fi
 
 # -----------------------
+# IPv6 公网地址探测（仅提示，不改变节点链接；有 IPv6 时客户端可用它直连）
+PUB_IP6=$(curl -6 -s --max-time 5 https://api6.ipify.org 2>/dev/null | tr -d '[:space:]' || true)
+if [[ "$PUB_IP6" == *:* ]]; then
+    info "检测到公网 IPv6: $PUB_IP6（链接里使用时需写成 [$PUB_IP6]）"
+fi
+
+# 防火墙/安全组提醒
+warn "请确认云厂商安全组与系统防火墙已放行所选协议端口（TCP/UDP 按协议区分），否则节点连不上"
+
 # 生成链接(仅生成已选择的协议)
 generate_uris() {
     local host="$PUB_IP"
+    [[ "$host" == *:* && "$host" != \[* ]] && host="[$host]"
     
     if $ENABLE_SS; then
         local ss_userinfo="${SS_METHOD}:${PSK_SS}"
@@ -1215,6 +1267,29 @@ secure_perms() {
         /etc/sing-box/certs/privkey.pem /etc/sing-box/certs/fullchain.pem 2>/dev/null || true
 }
 
+# sing-box 版本锁定（可用 SINGBOX_VERSION=x.y.z 覆盖，=latest 不锁定）
+SINGBOX_VERSION="${SINGBOX_VERSION:-1.14.10}"
+
+# 防并发：同一时间只允许一个安装器/面板实例改配置
+acquire_lock() {
+    if command -v flock >/dev/null 2>&1; then
+        exec 9>/run/candies-sb.lock
+        if ! flock -n 9; then
+            err "已有另一个面板实例在运行，请等它结束"
+            exit 1
+        fi
+    fi
+}
+
+# 多代备份：.bak 供回滚 + 时间戳份保留最近 5 份
+backup_config() {
+    [ -f /etc/sing-box/config.json ] || return 0
+    cp -a /etc/sing-box/config.json /etc/sing-box/config.json.bak
+    cp -a /etc/sing-box/config.json "/etc/sing-box/config.json.bak.$(date +%Y%m%d%H%M%S)"
+    { ls -t /etc/sing-box/config.json.bak.20* 2>/dev/null || true; } | tail -n +6 | while read -r f; do rm -f "$f"; done || true
+    secure_perms
+}
+
 
 CONFIG_PATH="/etc/sing-box/config.json"
 CACHE_FILE="/etc/sing-box/.config_cache"
@@ -1260,7 +1335,8 @@ service_status() {
 
 # 生成随机值
 rand_port() { shuf -i 10000-60000 -n 1 2>/dev/null || echo $((RANDOM % 50001 + 10000)); }
-rand_pass() { openssl rand -base64 16 | tr -d '\n\r' || head -c 16 /dev/urandom | base64 | tr -d '\n\r'; }
+rand_pass() { openssl rand -base64 "${1:-16}" | tr -d '\n\r' || head -c "${1:-16}" /dev/urandom | base64 | tr -d '\n\r'; }
+ss_psk_for_method() { case "$1" in 2022-blake3-aes-256-gcm|2022-blake3-chacha20-poly1305) rand_pass 32 ;; *) rand_pass 16 ;; esac; }
 rand_uuid() { cat /proc/sys/kernel/random/uuid 2>/dev/null || openssl rand -hex 16 | sed 's/\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)\(..\)/\1\2\3\4-\5\6-\7\8-\9\10-\11\12\13\14\15\16/'; }
 
 # URL 编码
@@ -1388,8 +1464,9 @@ generate_uris() {
         PUBLIC_IP=$(get_public_ip)
     fi
 
+    [[ "$PUBLIC_IP" == *:* && "$PUBLIC_IP" != \[* ]] && PUBLIC_IP="[$PUBLIC_IP]"
     node_suffix=$(cat /root/node_names.txt 2>/dev/null || echo "")
-    
+
     URI_FILE="/etc/sing-box/uris.txt"
     > "$URI_FILE"
     
@@ -1521,7 +1598,7 @@ ensure_cert() {
           -keyout /etc/sing-box/certs/privkey.pem \
           -out /etc/sing-box/certs/fullchain.pem \
           -days 3650 \
-          -subj "/CN=www.bing.com" || { err "证书生成失败"; return 1; }
+          -subj "/CN=www.bing.com" -addext "subjectAltName=DNS:www.bing.com" || { err "证书生成失败"; return 1; }
         info "证书已生成"
     else
         info "证书已存在,复用"
@@ -1668,7 +1745,7 @@ action_add_protocol() {
         ensure_reality_keys || return 1
     fi
 
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     info "已备份现有配置: ${CONFIG_PATH}.bak"
 
     local new_inbounds_file
@@ -1692,7 +1769,7 @@ action_add_protocol() {
                     5) method="chacha20-ietf-poly1305" ;;
                     *) method="2022-blake3-aes-128-gcm" ;;
                 esac
-                psk=$(rand_pass)
+                psk=$(ss_psk_for_method "$method")
                 SS_PORT="$port"; SS_PSK="$psk"; SS_METHOD="$method"
                 jq -n --argjson port "$port" --arg method "$method" --arg psk "$psk" \
                     '{type:"shadowsocks",listen:"::",listen_port:$port,method:$method,password:$psk,tag:"ss-in"}' > "$one_file"
@@ -1839,7 +1916,7 @@ action_reset_ss() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
     
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="ss-in" then .listen_port = $port else . end)
@@ -1866,7 +1943,7 @@ action_reset_hy2() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
     
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="hy2-in" then .listen_port = $port else . end)
@@ -1893,7 +1970,7 @@ action_reset_tuic() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
     
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="tuic-in" then .listen_port = $port else . end)
@@ -1920,7 +1997,7 @@ action_reset_reality() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
     
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="vless-in" then .listen_port = $port else . end)
@@ -1947,7 +2024,7 @@ action_reset_vless_tls() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
 
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
 
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="vless-tls-in" then .listen_port = $port else . end)
@@ -1975,7 +2052,7 @@ action_reset_anytls() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
 
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
 
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="anytls-in" then .listen_port = $port else . end)
@@ -2002,7 +2079,7 @@ action_reset_anytls_tls() {
     info "正在停止服务..."
     service_stop || warn "停止服务失败"
 
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
 
     jq --argjson port "$new_port" '
     .inbounds |= map(if .tag=="anytls-tls-in" then .listen_port = $port else . end)
@@ -2016,17 +2093,32 @@ action_reset_anytls_tls() {
 
 # 更新sing-box
 action_update() {
-    info "开始更新 sing-box..."
-    if [ "$OS" = "alpine" ]; then
-        apk update && apk upgrade sing-box || bash <(curl -fsSL https://sing-box.app/install.sh)
-    else
-        bash <(curl -fsSL https://sing-box.app/install.sh)
+    info "开始更新 sing-box（锁定版本: $SINGBOX_VERSION，SINGBOX_VERSION=latest 可不锁定）..."
+    local old_ver="" bin_path=""
+    bin_path=$(command -v sing-box || true)
+    [ -n "$bin_path" ] && old_ver=$(sing-box version 2>/dev/null | head -n1 || true)
+    backup_config
+    if [ -n "$bin_path" ] && [ -f "$bin_path" ]; then
+        cp -a "$bin_path" "${bin_path}.bak" 2>/dev/null || true
     fi
-    
+    if [ "$SINGBOX_VERSION" = "latest" ]; then
+        bash <(curl -fsSL https://sing-box.app/install.sh) || { err "更新失败"; return 1; }
+    else
+        bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION" || { err "更新失败"; return 1; }
+    fi
+    # 兼容性检查：新二进制必须能通过现有配置校验，否则回滚二进制
+    if [ -f "$CONFIG_PATH" ] && ! sing-box check -c "$CONFIG_PATH" >/dev/null 2>&1; then
+        err "新版本与现有配置不兼容，正在回滚 sing-box 二进制"
+        if [ -n "$bin_path" ] && [ -f "${bin_path}.bak" ]; then
+            cp -a "${bin_path}.bak" "$bin_path"
+        fi
+        service_restart || warn "重启失败"
+        err "已回滚到更新前版本: ${old_ver:-unknown}"
+        return 1
+    fi
     info "更新完成,已重启服务..."
     if command -v sing-box >/dev/null 2>&1; then
-        NEW_VER=$(sing-box version 2>/dev/null | head -n1)
-        info "当前版本: $NEW_VER"
+        info "当前版本: $(sing-box version 2>/dev/null | head -n1)"
         service_restart || warn "重启失败"
     fi
 }
@@ -2067,15 +2159,15 @@ action_generate_relay() {
             # 让用户选择端口
             read -p "请输入 SS 端口(留空则随机 10000-60000): " USER_SS_PORT
             SS_PORT="${USER_SS_PORT:-$(rand_port)}"
-            SS_PSK=$(rand_pass)
             SS_METHOD="aes-128-gcm"
+            SS_PSK=$(ss_psk_for_method "$SS_METHOD")
             
             info "SS 端口: $SS_PORT | 密码已自动生成"
             
             info "正在停止服务..."
             service_stop || warn "停止服务失败"
             
-            cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+            backup_config
             
             # 添加 SS inbound
             jq --argjson port "$SS_PORT" --arg psk "$SS_PSK" '
@@ -2161,7 +2253,7 @@ esac
 info "安装 sing-box..."
 case "$OS" in
     alpine) apk add --repository=http://dl-cdn.alpinelinux.org/alpine/edge/community sing-box ;;
-    *) bash <(curl -fsSL https://sing-box.app/install.sh) ;;
+    *) bash <(curl -fsSL https://sing-box.app/install.sh) --version "${SINGBOX_VERSION:-1.14.10}" ;;
 esac
 
 UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "00000000-0000-0000-0000-000000000000")
@@ -2239,6 +2331,16 @@ After=network.target
 ExecStart=/usr/bin/sing-box run -c /etc/sing-box/config.json
 Restart=on-failure
 RestartSec=10s
+LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box /var/log
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LockPersonality=true
+RestrictRealtime=true
 [Install]
 WantedBy=multi-user.target
 SYSTEMD
@@ -2423,7 +2525,7 @@ action_uninstall_protocol() {
         to_remove="$to_remove $tag"
     done
     [ -z "${to_remove// /}" ] && { warn "没有可卸载的协议"; return 1; }
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     info "已备份现有配置: ${CONFIG_PATH}.bak"
     local flag keys k
     for tag in $to_remove; do
@@ -2497,7 +2599,7 @@ action_restore_protocol() {
         to_restore="$to_restore $tag"
     done
     [ -z "${to_restore// /}" ] && { warn "没有可恢复的协议"; return 1; }
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     info "已备份现有配置: ${CONFIG_PATH}.bak"
     local inbound new_port flag cache_keys k v
     for tag in $to_restore; do
@@ -2604,7 +2706,7 @@ action_switch_variant() {
     [ -z "${input:-}" ] && { info "已取消"; return 0; }
     local from="${arr[$input]:-}" target="${kinds[$input]:-}"
     [ -z "$from" ] && { warn "无效选项: $input"; return 1; }
-    cp "$CONFIG_PATH" "${CONFIG_PATH}.bak"
+    backup_config
     info "已备份现有配置: ${CONFIG_PATH}.bak"
 
     local port uuid user psk method cc obfs_psk new_inbound
@@ -2727,7 +2829,7 @@ action_switch_variant() {
                 5) method="chacha20-ietf-poly1305" ;;
                 *) method="2022-blake3-aes-128-gcm" ;;
             esac
-            psk=$(rand_pass)
+            psk=$(ss_psk_for_method "$method")
             jq --arg method "$method" --arg psk "$psk" '(.inbounds[] | select(.tag=="ss-in")) |= (.method = $method | .password = $psk)' "$CONFIG_PATH" > "${CONFIG_PATH}.tmp" \
                 || { err "切换失败"; cp "${CONFIG_PATH}.bak" "$CONFIG_PATH"; return 1; }
             mv "${CONFIG_PATH}.tmp" "$CONFIG_PATH"
@@ -2755,6 +2857,8 @@ action_switch_variant() {
     action_view_uri || warn "生成 URI 失败"
     info "✅ 切换完成。"
 }
+
+acquire_lock
 
 show_menu() {
     read_config 2>/dev/null || true
