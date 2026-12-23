@@ -496,10 +496,7 @@ select_ss_method() {
     esac
 
     info "已选择加密方式: $SS_METHOD"
-    echo "SS 插件：1) 无插件（推荐） 2) obfs-local http 伪装（抗流量指纹，部分客户端不支持）[默认1]:"
-    read -r ss_plugin_choice
-    SS_PLUGIN="none"
-    [ "${ss_plugin_choice:-1}" = "2" ] && SS_PLUGIN="obfs"
+    SS_PLUGIN="none"  # sing-box SS 入站不支持 SIP003 plugin 字段，obfs 选项已移除
     export SS_METHOD SS_PLUGIN
 }
 
@@ -1034,13 +1031,8 @@ create_config() {
     esac
 
     if $ENABLE_SS; then
-        if [ "${SS_PLUGIN:-none}" = "obfs" ]; then
-            jq -n --argjson port "$PORT_SS" --arg listen "${LISTEN_SS:-::}" --arg method "$SS_METHOD" --arg psk "$PSK_SS" \
-                '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in",plugin:"obfs-local",plugin_opts:"obfs=http;obfs-host=www.bing.com"}' > "$ONE_FILE"
-        else
-            jq -n --argjson port "$PORT_SS" --arg listen "${LISTEN_SS:-::}" --arg method "$SS_METHOD" --arg psk "$PSK_SS" \
-                '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in"}' > "$ONE_FILE"
-        fi
+        jq -n --argjson port "$PORT_SS" --arg listen "${LISTEN_SS:-::}" --arg method "$SS_METHOD" --arg psk "$PSK_SS" \
+            '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in"}' > "$ONE_FILE"
         add_inbound
     fi
 
@@ -1143,7 +1135,7 @@ create_config() {
             jq -n --argjson port "$PORT_NAIVE" --arg listen "${LISTEN_NAIVE:-::}" --arg user "$NAIVE_USER" --arg psk "$NAIVE_PSK" \
                 --arg domain "$NAIVE_DOMAIN" --arg email "${NAIVE_ACME_EMAIL:-}" \
                 '{type:"naive",tag:"naive-in",listen:$listen,listen_port:$port,users:[{username:$user,password:$psk}],
-                  tls:{enabled:true,server_name:$domain,acme:{domain:[$domain],email:$email}}}' > "$ONE_FILE"
+                  tls:{enabled:true,server_name:$domain,certificate_provider:{type:"acme",domain:[$domain],email:$email}}}' > "$ONE_FILE"
         fi
         add_inbound
     fi
@@ -1151,7 +1143,7 @@ create_config() {
     if $ENABLE_SHADOWTLS; then
         jq -n --argjson port "$PORT_SHADOWTLS" --arg listen "${LISTEN_SHADOWTLS:-::}" --arg psk "$PSK_SHADOWTLS" \
             --arg sni "${SHADOWTLS_SNI:-www.microsoft.com}" \
-            '{type:"shadowtls",tag:"shadowtls-in",listen:$listen,listen_port:$port,version:3,password:$psk,
+            '{type:"shadowtls",tag:"shadowtls-in",listen:$listen,listen_port:$port,version:3,users:[{name:"shadowtls",password:$psk}],
               handshake:{server:$sni,server_port:443},detour:"ss-in"}' > "$ONE_FILE"
         add_inbound
     fi
@@ -1553,12 +1545,8 @@ generate_uris() {
         ss_encoded=$(url_encode_i "$ss_userinfo")
         ss_b64=$(printf "%s" "$ss_userinfo" | base64 -w0 2>/dev/null || printf "%s" "$ss_userinfo" | base64 | tr -d '\n')
         echo "=== Shadowsocks (SS) ==="
-        if [ "${SS_PLUGIN:-none}" = "obfs" ]; then
-            echo "ss://${ss_encoded}@${host}:${PORT_SS}/?plugin=obfs-local%3Bobfs%3Dhttp%3Bobfs-host%3Dwww.bing.com#ss${suffix}"
-        else
-            echo "ss://${ss_encoded}@${host}:${PORT_SS}#ss${suffix}"
-            echo "ss://${ss_b64}@${host}:${PORT_SS}#ss${suffix}"
-        fi
+        echo "ss://${ss_encoded}@${host}:${PORT_SS}#ss${suffix}"
+        echo "ss://${ss_b64}@${host}:${PORT_SS}#ss${suffix}"
         echo ""
     fi
 
@@ -2008,7 +1996,7 @@ if [ "${ENABLE_NAIVE:-false}" = "true" ]; then
 fi
 if [ "${ENABLE_SHADOWTLS:-false}" = "true" ]; then
     SHADOWTLS_PORT=$(jq -r '.inbounds[] | select(.tag=="shadowtls-in") | .listen_port // empty' "$CONFIG_PATH" | head -n1)
-    SHADOWTLS_PSK=$(jq -r '.inbounds[] | select(.tag=="shadowtls-in") | .password // empty' "$CONFIG_PATH" | head -n1)
+    SHADOWTLS_PSK=$(jq -r '.inbounds[] | select(.tag=="shadowtls-in") | (.users[0].password // .password // empty)' "$CONFIG_PATH" | head -n1)
     SHADOWTLS_SNI=$(jq -r '.inbounds[] | select(.tag=="shadowtls-in") | .handshake.server // "www.microsoft.com"' "$CONFIG_PATH" | head -n1)
 fi
 if [ "${ENABLE_SOCKS:-false}" = "true" ]; then
@@ -2511,18 +2499,12 @@ action_add_protocol() {
                     5) method="chacha20-ietf-poly1305" ;;
                     *) method="2022-blake3-aes-128-gcm" ;;
                 esac
-                echo "SS 插件：1) 无插件（推荐） 2) obfs-local http 伪装（抗指纹，部分客户端不支持）[默认1]:"
-                read -r m; plugin="none"; [ "${m:-1}" = "2" ] && plugin="obfs"
+                plugin="none"  # sing-box SS 入站不支持 SIP003 plugin 字段
                 listen=$(ask_listen_addr)
                 psk=$(ss_psk_for_method "$method")
                 SS_PORT="$port"; SS_PSK="$psk"; SS_METHOD="$method"; SS_PLUGIN="$plugin"; SS_LISTEN="$listen"
-                if [ "$plugin" = "obfs" ]; then
-                    jq -n --argjson port "$port" --arg listen "$listen" --arg method "$method" --arg psk "$psk" \
-                        '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in",plugin:"obfs-local",plugin_opts:"obfs=http;obfs-host=www.bing.com"}' > "$one_file"
-                else
-                    jq -n --argjson port "$port" --arg listen "$listen" --arg method "$method" --arg psk "$psk" \
-                        '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in"}' > "$one_file"
-                fi
+                jq -n --argjson port "$port" --arg listen "$listen" --arg method "$method" --arg psk "$psk" \
+                    '{type:"shadowsocks",listen:$listen,listen_port:$port,method:$method,password:$psk,tag:"ss-in"}' > "$one_file"
                 ;;
             hy2)
                 port=$(ask_port "HY2") || { rm -f "$new_inbounds_file" "$one_file"; return 1; }
@@ -2691,7 +2673,7 @@ action_add_protocol() {
                                 '{type:"naive",tag:"naive-in",listen:$listen,listen_port:$port,users:[{username:$user,password:$psk}],tls:{enabled:true,server_name:$domain,certificate_path:$cert,key_path:$key}}' > "$one_file"
                         else
                             jq -n --argjson port "$port" --arg listen "$listen" --arg user "$user" --arg psk "$psk" --arg domain "$domain" --arg email "$email" \
-                                '{type:"naive",tag:"naive-in",listen:$listen,listen_port:$port,users:[{username:$user,password:$psk}],tls:{enabled:true,server_name:$domain,acme:{domain:[$domain],email:$email}}}' > "$one_file"
+                                '{type:"naive",tag:"naive-in",listen:$listen,listen_port:$port,users:[{username:$user,password:$psk}],tls:{enabled:true,server_name:$domain,certificate_provider:{type:"acme",domain:[$domain],email:$email}}}' > "$one_file"
                         fi
                     fi
                 fi
@@ -2705,7 +2687,7 @@ action_add_protocol() {
                 psk=$(rand_pass)
                 SHADOWTLS_PORT="$port"; SHADOWTLS_PSK="$psk"; SHADOWTLS_SNI="$sni2"; SHADOWTLS_LISTEN="$listen"
                 jq -n --argjson port "$port" --arg listen "$listen" --arg psk "$psk" --arg sni "$sni2" \
-                    '{type:"shadowtls",tag:"shadowtls-in",listen:$listen,listen_port:$port,version:3,password:$psk,handshake:{server:$sni,server_port:443},detour:"ss-in"}' > "$one_file"
+                    '{type:"shadowtls",tag:"shadowtls-in",listen:$listen,listen_port:$port,version:3,users:[{name:"shadowtls",password:$psk}],handshake:{server:$sni,server_port:443},detour:"ss-in"}' > "$one_file"
                 ;;
             socks)
                 port=$(ask_port "SOCKS5") || { rm -f "$new_inbounds_file" "$new_endpoints_file" "$one_file"; return 1; }

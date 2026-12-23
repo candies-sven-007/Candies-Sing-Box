@@ -134,12 +134,13 @@ check "A uris vmess reality" grep -q '^vmess://.*security=reality' "$URIS"
 check "A protocols trojan" grep -q '^ENABLE_TROJAN_TLS=true$' "$T/etc/sing-box/.protocols"
 
 echo "=== Test B: add ShadowTLS (auto SS), SOCKS, HTTP ==="
-OUT_B=$(run_menu 4 "9 10 11" 52011 "" "" "" 52012 "" "" 52013 "" "" 52014 "" 0)
-# order: ss auto-added first (port,method,plugin,listen), shadowtls (port,sni,listen), socks (port,listen), http (port,listen)
+OUT_B=$(run_menu 4 "9 10 11" 52011 "" "" 52012 "" "" 52013 "" "" 52014 "" 0)
+# order: ss auto-added first (port,method,listen), shadowtls (port,sni,listen), socks (port,listen), http (port,listen)
 echo "$OUT_B" | grep -q "新协议已添加" && { echo "PASS: B shows success"; PASS=$((PASS+1)); } || { echo "FAIL: B shows success"; FAIL=$((FAIL+1)); echo "$OUT_B" | tail -20; }
 jqeq "B ss auto added" '.inbounds[] | select(.tag=="ss-in") | .type' "shadowsocks" "$CFG"
 jqeq "B shadowtls version" '.inbounds[] | select(.tag=="shadowtls-in") | .version' "3" "$CFG"
 jqeq "B shadowtls detour" '.inbounds[] | select(.tag=="shadowtls-in") | .detour' "ss-in" "$CFG"
+check "B shadowtls v3 users set" bash -c "jq -e '.inbounds[] | select(.tag==\"shadowtls-in\") | .users[0].password' \"$CFG\" >/dev/null"
 jqeq "B socks type" '.inbounds[] | select(.tag=="socks-in") | .type' "socks" "$CFG"
 jqeq "B http type" '.inbounds[] | select(.tag=="http-in") | .type' "http" "$CFG"
 check "B uris shadowtls" grep -q '^shadowtls://' "$URIS"
@@ -157,7 +158,7 @@ echo "=== Test D: Naive with domain + ACME ==="
 OUT_D=$(run_menu 4 8 "naive.example.com" "" "" 52021 "" 0)
 echo "$OUT_D" | grep -q "新协议已添加" && { echo "PASS: D shows success"; PASS=$((PASS+1)); } || { echo "FAIL: D shows success"; FAIL=$((FAIL+1)); echo "$OUT_D" | tail -20; }
 jqeq "D naive type" '.inbounds[] | select(.tag=="naive-in") | .type' "naive" "$CFG"
-jqeq "D naive acme domain" '.inbounds[] | select(.tag=="naive-in") | .tls.acme.domain[0]' "naive.example.com" "$CFG"
+jqeq "D naive acme domain" '.inbounds[] | select(.tag=="naive-in") | .tls.certificate_provider.domain[0]' "naive.example.com" "$CFG"
 check "D uris naive" grep -q '^naive+https://.*naive.example.com:52021' "$URIS"
 
 echo "=== Test E: add WireGuard endpoint ==="
