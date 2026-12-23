@@ -108,7 +108,7 @@ printf 'abcdef0123456789' > "$T/etc/sing-box/.reality_sid"
 run_menu() { printf '%s\n' "$@" | bash "$T/candies-sb-test" 2>&1; }
 
 echo "=== Test A: add SS to VLESS-only config ==="
-OUT_A=$(run_menu 4 1 "" "" 0)
+OUT_A=$(run_menu 4 1 "" "" "" "" 0)
 echo "$OUT_A" | grep -q "新协议已添加" && echo "PASS: A shows success" && PASS=$((PASS+1)) || { echo "FAIL: A shows success"; FAIL=$((FAIL+1)); }
 jqeq "A inbound count = 2" '.inbounds | length' 2 "$T/etc/sing-box/config.json"
 jqeq "A vless uuid unchanged" '.inbounds[] | select(.type=="vless") | .users[0].uuid' "11111111-2222-3333-4444-555555555555" "$T/etc/sing-box/config.json"
@@ -123,7 +123,7 @@ check "A uris.txt still has vless link" grep -q '^vless://' "$T/etc/sing-box/uri
 check "A backup exists" test -f "$T/etc/sing-box/config.json.bak"
 
 echo "=== Test B: add HY2 + TUIC ==="
-OUT_B=$(run_menu 4 "2 3" "" "" "" "" 0)
+OUT_B=$(run_menu 4 "2 3" "" "" "" "" "" "" "" "" "" "" "" 0)
 echo "$OUT_B" | grep -q "新协议已添加" && echo "PASS: B shows success" && PASS=$((PASS+1)) || { echo "FAIL: B shows success"; FAIL=$((FAIL+1)); }
 jqeq "B inbound count = 4" '.inbounds | length' 4 "$T/etc/sing-box/config.json"
 jqeq "B hy2 inbound exists" '.inbounds[] | select(.type=="hysteria2") | .tag' "hy2-in" "$T/etc/sing-box/config.json"
@@ -171,7 +171,7 @@ SS_METHOD=2022-blake3-aes-128-gcm
 CUSTOM_IP=203.0.113.10
 EOF
 rm -f "$T/etc/sing-box/.reality_pub" "$T/etc/sing-box/.reality_sid"
-OUT_D=$(run_menu 4 4 1 "" "" 0)
+OUT_D=$(run_menu 4 4 1 "" "" "" "" "" 0)
 echo "$OUT_D" | grep -q "新协议已添加" && echo "PASS: D shows success" && PASS=$((PASS+1)) || { echo "FAIL: D shows success"; FAIL=$((FAIL+1)); }
 jqeq "D inbound count = 2" '.inbounds | length' 2 "$T/etc/sing-box/config.json"
 jqeq "D ss password unchanged" '.inbounds[] | select(.type=="shadowsocks") | .password' "OLDPASS" "$T/etc/sing-box/config.json"
@@ -231,7 +231,7 @@ CUSTOM_IP=203.0.113.10
 EOF
 printf 'ORIGINAL_PUBLIC_KEY_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' > "$T/etc/sing-box/.reality_pub"
 printf 'abcdef0123456789' > "$T/etc/sing-box/.reality_sid"
-OUT_E=$(run_menu 4 5 1 "" 0)
+OUT_E=$(run_menu 4 5 1 "" "" "" 0)
 echo "$OUT_E" | grep -q "新协议已添加" && echo "PASS: E shows success" && PASS=$((PASS+1)) || { echo "FAIL: E shows success"; FAIL=$((FAIL+1)); }
 jqeq "E anytls reuses vless private key" '.inbounds[] | select(.type=="anytls") | .tls.reality.private_key' "ORIGINAL_PRIVATE_KEY_AAAAAAAAAAAAAAAAAAAAAAAAAAA=" "$T/etc/sing-box/config.json"
 jqeq "E anytls reuses vless sid" '.inbounds[] | select(.type=="anytls") | .tls.reality.short_id[0]' "abcdef0123456789" "$T/etc/sing-box/config.json"

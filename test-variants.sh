@@ -138,7 +138,7 @@ CFG="$T/etc/sing-box/config.json"
 echo "=== Test 1: add VLESS TLS to base (HY2+AnyTLS Reality) ==="
 setup_base
 # menu 4 -> add 4 (VLESS) -> variant 2 (TLS) -> port TLS 51001 -> exit 0
-OUT1=$(run_menu 4 4 2 51001 0)
+OUT1=$(run_menu 4 4 2 51001 "" "" 0)
 echo "$OUT1" | grep -q "新协议已添加" && echo "PASS: 1 shows success" && PASS=$((PASS+1)) || { echo "FAIL: 1 shows success"; FAIL=$((FAIL+1)); echo "$OUT1" | tail -20; }
 jqeq "1 inbound count = 3" '.inbounds | length' 3 "$CFG"
 jqeq "1 vless-tls tag" '.inbounds[] | select(.tag=="vless-tls-in") | .type' "vless" "$CFG"
@@ -153,7 +153,7 @@ check "1 uris still has anytls reality link" grep -q 'anytls://.*security=realit
 
 echo "=== Test 2: add AnyTLS TLS (reality key reuse) ==="
 # menu 4 -> add 5 (AnyTLS) -> variant 2 (TLS) -> port 51003 -> exit 0
-OUT2=$(run_menu 4 5 2 51003 0)
+OUT2=$(run_menu 4 5 2 51003 "" "" 0)
 echo "$OUT2" | grep -q "新协议已添加" && echo "PASS: 2 shows success" && PASS=$((PASS+1)) || { echo "FAIL: 2 shows success"; FAIL=$((FAIL+1)); echo "$OUT2" | tail -20; }
 jqeq "2 inbound count = 4" '.inbounds | length' 4 "$CFG"
 jqeq "2 anytls-tls tag" '.inbounds[] | select(.tag=="anytls-tls-in") | .type' "anytls" "$CFG"
@@ -219,7 +219,7 @@ CUSTOM_IP=203.0.113.10
 EOF
 rm -f "$T/etc/sing-box/.reality_pub" "$T/etc/sing-box/.reality_sid"
 # menu 4 -> add "2 3" (HY2+TUIC) -> port HY2 51021 -> obfs 2 (salamander) -> port TUIC 51022 -> cc 2 (cubic) -> exit 0
-OUT5=$(run_menu 4 "2 3" 51021 2 51022 2 0)
+OUT5=$(run_menu 4 "2 3" 51021 2 "" "" "" "" 51022 2 "" "" "" 0)
 echo "$OUT5" | grep -q "新协议已添加" && echo "PASS: 5 shows success" && PASS=$((PASS+1)) || { echo "FAIL: 5 shows success"; FAIL=$((FAIL+1)); echo "$OUT5" | tail -20; }
 jqeq "5 inbound count = 3" '.inbounds | length' 3 "$CFG"
 jqeq "5 hy2 obfs type" '.inbounds[] | select(.tag=="hy2-in") | .obfs.type' "salamander" "$CFG"
@@ -264,7 +264,7 @@ EOF
 rm -f "$T/etc/sing-box/.reality_pub" "$T/etc/sing-box/.reality_sid"
 # menu 4 -> add 4 (VLESS) -> variant 1 (Reality) -> SNI prompt (empty=default) -> port 51031 -> exit 0
 # NOTE: ensure_reality_keys prompts for SNI when generating new keys
-OUT6=$(run_menu 4 4 1 "" 51031 0)
+OUT6=$(run_menu 4 4 1 "" 51031 "" "" "" 0)
 echo "$OUT6" | grep -q "新协议已添加" && echo "PASS: 6 shows success" && PASS=$((PASS+1)) || { echo "FAIL: 6 shows success"; FAIL=$((FAIL+1)); echo "$OUT6" | tail -20; }
 jqeq "6 inbound count = 1" '.inbounds | length' 1 "$CFG"
 jqeq "6 vless reality pk generated" '.inbounds[] | select(.tag=="vless-in") | .tls.reality.private_key' "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" "$CFG"
