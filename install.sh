@@ -3,7 +3,9 @@
 # Candies Sing-box 多协议部署脚本
 # Author  : Candies-Sven
 # Repo    : https://github.com/candies-sven-007/Candies-Sing-Box
-# 更新    : P0/P1/P2 修复 + 第二轮全修 + 全协议扩充（2026-12-23）：Trojan/VMess/Naive/ShadowTLS/SOCKS/HTTP/WireGuard、子菜单细化、非交互模式
+# 更新    : P0/P1/P2 修复 + 第二轮全修 + 全协议扩充 + Linux 全发行版识别（2026-12-23）
+# 版本策略: sing-box 静态二进制，各发行版统一最新稳定版锁定（SINGBOX_VERSION 可覆盖）；
+#           有官方包走官方安装器，无官方包/装不上回退 tar.gz 直装同一版本
 # =============================================================
 set -euo pipefail
 umask 077
@@ -112,7 +114,7 @@ SYSCTL
 
 # Alpine 日志轮转
 setup_logrotate() {
-    [ "$OS" = "alpine" ] || return 0
+    case "$INIT_SYS" in openrc|sysv|runit) ;; *) return 0 ;; esac
     if command -v logrotate >/dev/null 2>&1 || [ -d /etc/logrotate.d ]; then
         mkdir -p /etc/logrotate.d
         cat > /etc/logrotate.d/sing-box <<'LOGROTATE'
@@ -125,9 +127,9 @@ setup_logrotate() {
     copytruncate
 }
 LOGROTATE
-        info "Alpine 日志轮转已配置: /etc/logrotate.d/sing-box（daily，保留 7 份）"
+        info "日志轮转已配置: /etc/logrotate.d/sing-box（daily，保留 7 份）"
     else
-        warn "未检测到 logrotate，Alpine 日志 /var/log/sing-box.log 不会自动轮转，建议 apk add logrotate"
+        warn "未检测到 logrotate，日志 /var/log/sing-box.log 不会自动轮转，建议用包管理器安装 logrotate"
     fi
 }
 
@@ -153,31 +155,424 @@ backup_config() {
 }
 
 
-# -----------------------
-# 检测系统类型
+# ============================================================
+# Linux 全发行版识别（安装器/面板/线路机共用同一套逻辑）
+# 版本策略：sing-box 是静态 Go 二进制，各发行版能跑的最新稳定版相同，
+# 统一锁定 SINGBOX_VERSION（默认见脚本头，可环境变量覆盖，=latest 不锁定）；
+# 差异只在包格式与 init 系统。有官方包的走官方安装器，
+# 官方包装不上或无官方包的发行版自动回退 GitHub Release tar.gz 直装同一版本。
+# ============================================================
 detect_os() {
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        OS_ID="${ID:-}"
-        OS_ID_LIKE="${ID_LIKE:-}"
-    else
-        OS_ID=""
-        OS_ID_LIKE=""
+    local osr="${OS_RELEASE_FILE:-/etc/os-release}" k v
+    OS_ID=""; OS_ID_LIKE=""; OS_VERSION=""; OS_PRETTY=""; OS_NAME=""
+    if [ -f "$osr" ]; then
+        while IFS='=' read -r k v; do
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            case "$k" in
+                ID) OS_ID="$v" ;;
+                ID_LIKE) OS_ID_LIKE="$v" ;;
+                VERSION_ID) OS_VERSION="$v" ;;
+                PRETTY_NAME) OS_PRETTY="$v" ;;
+                NAME) OS_NAME="$v" ;;
+            esac
+        done < "$osr"
+    fi
+    OS_ID=$(echo "$OS_ID" | tr 'A-Z' 'a-z')
+    OS_ID_LIKE=$(echo "$OS_ID_LIKE" | tr 'A-Z' 'a-z')
+    [ -n "$OS_NAME" ] || OS_NAME="${OS_PRETTY:-$OS_ID}"
+    [ -n "$OS_NAME" ] || OS_NAME="Unknown Linux"
+
+    # 归族 + 包管理器：先认 ID，再按 ID_LIKE，最后按命令存在性兜底
+    OS="unknown"; PKG_MGR="unknown"
+    case "$OS_ID" in
+        ubuntu|debian|linuxmint|armbian|raspbian|kali|deepin|pop|elementary|mx|antix|devuan)
+            OS="debian"; PKG_MGR="apt" ;;
+        centos|rhel|rocky|almalinux|fedora|openeuler|ol|amzn|eurolinux|cloudlinux)
+            OS="redhat"; PKG_MGR="dnf" ;;
+        arch|manjaro|endeavouros|garuda|artix|archarm|arcolinux|cachyos)
+            OS="arch"; PKG_MGR="pacman" ;;
+        alpine|postmarketos) OS="alpine"; PKG_MGR="apk" ;;
+        opensuse-leap|opensuse-tumbleweed|opensuse|sles|sled|suse) OS="suse"; PKG_MGR="zypper" ;;
+        openwrt|immortalwrt) OS="openwrt"; PKG_MGR="opkg" ;;
+        nixos) OS="nixos"; PKG_MGR="nix" ;;
+        void) OS="void"; PKG_MGR="xbps" ;;
+        gentoo|funtoo|calculate) OS="gentoo"; PKG_MGR="emerge" ;;
+        slackware) OS="slackware"; PKG_MGR="unknown" ;;
+    esac
+    if [ "$PKG_MGR" = "unknown" ] && [ -n "$OS_ID_LIKE" ]; then
+        case " $OS_ID_LIKE " in
+            *" debian "*|*" ubuntu "*) OS="debian"; PKG_MGR="apt" ;;
+            *" rhel "*|*" fedora "*|*" centos "*) OS="redhat"; PKG_MGR="dnf" ;;
+            *" arch "*) OS="arch"; PKG_MGR="pacman" ;;
+            *" suse "*) OS="suse"; PKG_MGR="zypper" ;;
+            *" alpine "*) OS="alpine"; PKG_MGR="apk" ;;
+            *" openwrt "*) OS="openwrt"; PKG_MGR="opkg" ;;
+            *" gentoo "*) OS="gentoo"; PKG_MGR="emerge" ;;
+            *" slackware "*) OS="slackware" ;;
+        esac
+    fi
+    if [ "$PKG_MGR" = "unknown" ] && [ "$OS" = "unknown" ]; then
+        if command -v apt-get >/dev/null 2>&1; then PKG_MGR="apt"; [ "$OS" = "unknown" ] && OS="debian"
+        elif command -v dnf >/dev/null 2>&1; then PKG_MGR="dnf"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v yum >/dev/null 2>&1; then PKG_MGR="yum"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v pacman >/dev/null 2>&1; then PKG_MGR="pacman"; [ "$OS" = "unknown" ] && OS="arch"
+        elif command -v apk >/dev/null 2>&1; then PKG_MGR="apk"; [ "$OS" = "unknown" ] && OS="alpine"
+        elif command -v zypper >/dev/null 2>&1; then PKG_MGR="zypper"; [ "$OS" = "unknown" ] && OS="suse"
+        elif command -v opkg >/dev/null 2>&1; then PKG_MGR="opkg"; [ "$OS" = "unknown" ] && OS="openwrt"
+        elif command -v xbps-install >/dev/null 2>&1; then PKG_MGR="xbps"; [ "$OS" = "unknown" ] && OS="void"
+        elif command -v emerge >/dev/null 2>&1; then PKG_MGR="emerge"; [ "$OS" = "unknown" ] && OS="gentoo"
+        elif command -v nix-env >/dev/null 2>&1; then PKG_MGR="nix"; [ "$OS" = "unknown" ] && OS="nixos"
+        fi
+    fi
+    # 老红帽系只有 yum 没有 dnf
+    if [ "$PKG_MGR" = "dnf" ] && ! command -v dnf >/dev/null 2>&1 && command -v yum >/dev/null 2>&1; then
+        PKG_MGR="yum"
     fi
 
-    if echo "$OS_ID $OS_ID_LIKE" | grep -qi "alpine"; then
-        OS="alpine"
-    elif echo "$OS_ID $OS_ID_LIKE" | grep -Ei "debian|ubuntu" >/dev/null; then
-        OS="debian"
-    elif echo "$OS_ID $OS_ID_LIKE" | grep -Ei "centos|rhel|fedora" >/dev/null; then
-        OS="redhat"
+    # 架构 → sing-box 发布包架构
+    ARCH=$(uname -m 2>/dev/null || echo unknown)
+    case "$ARCH" in
+        x86_64|amd64) SB_ARCH="amd64" ;;
+        aarch64|arm64) SB_ARCH="arm64" ;;
+        armv7l|armv7|armhf) SB_ARCH="armv7" ;;
+        armv6l|armv6) SB_ARCH="armv6" ;;
+        i386|i686|x86) SB_ARCH="386" ;;
+        riscv64) SB_ARCH="riscv64" ;;
+        loongarch64|loong64) SB_ARCH="loong64" ;;
+        mips64) SB_ARCH="mips64" ;;
+        mips) SB_ARCH="mips" ;;
+        s390x) SB_ARCH="s390x" ;;
+        ppc64le) SB_ARCH="ppc64le" ;;
+        *) SB_ARCH="$ARCH" ;;
+    esac
+
+    # libc：musl 系统选 -musl 包
+    LIBC="glibc"
+    if [ "$OS" = "alpine" ] || [ "$OS" = "openwrt" ] || ldd --version 2>&1 | grep -qi musl || ls /lib/ld-musl-* >/dev/null 2>&1; then
+        LIBC="musl"
+    fi
+
+    # init 系统：发行版强提示优先，其次看 PID 1 与标志文件
+    if [ -n "${INIT_SYS_OVERRIDE:-}" ]; then
+        INIT_SYS="$INIT_SYS_OVERRIDE"
+    elif [ "$OS" = "openwrt" ]; then
+        INIT_SYS="procd"
+    elif [ "$OS" = "void" ]; then
+        INIT_SYS="runit"
+    elif [ "$OS" = "alpine" ]; then
+        INIT_SYS="openrc"
     else
-        OS="unknown"
+        local pid1=""
+        pid1=$(cat /proc/1/comm 2>/dev/null || true)
+        if [ -d /run/systemd/system ] || [ "$pid1" = "systemd" ]; then
+            INIT_SYS="systemd"
+        elif [ "$pid1" = "openrc-init" ] || { command -v rc-service >/dev/null 2>&1 && [ -d /run/openrc ]; }; then
+            INIT_SYS="openrc"
+        elif [ "$OS" = "alpine" ] || [ "$OS" = "gentoo" ]; then
+            INIT_SYS="openrc"
+        elif [ -d /etc/sv ] && command -v sv >/dev/null 2>&1; then
+            INIT_SYS="runit"
+        elif [ -d /etc/init.d ]; then
+            INIT_SYS="sysv"
+        else
+            INIT_SYS="unknown"
+        fi
+    fi
+    export OS OS_ID OS_ID_LIKE OS_NAME OS_VERSION OS_PRETTY PKG_MGR INIT_SYS ARCH SB_ARCH LIBC
+}
+
+# 一行系统摘要：系统名+版本+架构+包管理器+init
+os_summary() {
+    echo "${OS_PRETTY:-$OS_NAME} | 内核架构 $ARCH | 包管理器 $PKG_MGR | init $INIT_SYS | libc $LIBC"
+}
+
+# 按包管理器安装依赖 curl ca-certificates openssl jq bash（及 ss 工具）
+install_deps_by_pkg() {
+    case "$PKG_MGR" in
+        apt)
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y && apt-get install -y curl ca-certificates openssl jq iproute2 ;;
+        dnf) dnf install -y curl ca-certificates openssl jq iproute ;;
+        yum) yum install -y curl ca-certificates openssl jq iproute ;;
+        pacman) pacman -Sy --noconfirm --needed curl ca-certificates openssl jq iproute2 ;;
+        apk) apk update && apk add --no-cache bash curl ca-certificates openssl openrc jq iproute2 ;;
+        zypper) zypper --non-interactive refresh && zypper --non-interactive install curl ca-certificates openssl jq iproute2 ;;
+        opkg)
+            opkg update && opkg install curl ca-certificates openssl-util jq bash ip-full ;;
+        xbps) xbps-install -Sy curl ca-certificates openssl jq iproute2 ;;
+        emerge) emerge --ask=n net-misc/curl app-misc/ca-certificates dev-libs/openssl app-misc/jq sys-apps/iproute2 ;;
+        nix)
+            warn "NixOS 建议声明式安装：environment.systemPackages 加入 sing-box curl jq openssl，或 nix-env -iA nixpkgs.sing-box"
+            warn "脚本将改用官方 tar.gz 直装二进制到 /usr/local/bin（重启/重建系统后可能需重装）"
+            return 0 ;;
+        *)
+            warn "未知包管理器，跳过依赖安装，请确认已有 curl/openssl/jq/bash"
+            return 0 ;;
+    esac
+}
+
+# 官方安装器（apt/dnf/yum/pacman/apk/opkg 有官方包格式）
+install_singbox_official() {
+    if [ "${SINGBOX_VERSION:-latest}" = "latest" ]; then
+        bash <(curl -fsSL https://sing-box.app/install.sh)
+    else
+        bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION"
     fi
 }
 
+# GitHub Release tar.gz 直装（无官方包的发行版 / 官方包装不上时回退，同一锁定版本）
+install_singbox_tarball() {
+    local ver="${SINGBOX_VERSION:-latest}" musl_suffix="" tmpdir url
+    if [ "$ver" = "latest" ]; then
+        ver=$(curl -fsSI https://github.com/SagerNet/sing-box/releases/latest 2>/dev/null \
+            | grep -i '^location:' | sed -E 's|.*/tag/v?||' | tr -d '\r\n ')
+        [ -n "$ver" ] || { err "无法解析 sing-box 最新版本号"; return 1; }
+    fi
+    [ "$LIBC" = "musl" ] && musl_suffix="-musl"
+    url="https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-linux-${SB_ARCH}${musl_suffix}.tar.gz"
+    tmpdir=$(mktemp -d /tmp/singbox-tar.XXXXXX) || return 1
+    info "直装 sing-box $ver（$SB_ARCH$musl_suffix）: $url"
+    if ! curl -fsSL --max-time 180 -o "$tmpdir/sb.tar.gz" "$url"; then
+        err "下载失败: $url（架构 $ARCH 是否有对应发布包？）"
+        rm -rf "$tmpdir"; return 1
+    fi
+    if ! tar -xzf "$tmpdir/sb.tar.gz" -C "$tmpdir"; then
+        err "解压失败"; rm -rf "$tmpdir"; return 1
+    fi
+    local bin
+    bin=$(find "$tmpdir" -maxdepth 2 -name sing-box -type f | head -n1)
+    [ -n "$bin" ] || { err "压缩包内未找到 sing-box 二进制"; rm -rf "$tmpdir"; return 1; }
+    mkdir -p /usr/local/bin
+    install -m 0755 "$bin" /usr/local/bin/sing-box || cp "$bin" /usr/local/bin/sing-box
+    chmod 755 /usr/local/bin/sing-box
+    rm -rf "$tmpdir"
+    if ! /usr/local/bin/sing-box version >/dev/null 2>&1; then
+        err "sing-box 二进制无法运行（架构/libc 不匹配？）"
+        return 1
+    fi
+    hash -r 2>/dev/null || true
+    info "sing-box 直装成功: $(/usr/local/bin/sing-box version 2>/dev/null | head -n1)"
+}
+
+# 统一入口：有官方包走官方安装器，失败自动回退 tar 直装；无官方包直接 tar
+install_singbox_any() {
+    case "$PKG_MGR" in
+        apt|dnf|yum|pacman|apk|opkg)
+            if install_singbox_official; then
+                return 0
+            fi
+            warn "官方包安装失败（老系统/源问题？），回退 tar.gz 直装同一版本"
+            install_singbox_tarball
+            ;;
+        *)
+            install_singbox_tarball
+            ;;
+    esac
+}
+
+# 服务控制分发（systemd/OpenRC/procd/runit/SysV）
+svc_ctl() {
+    local action="$1"
+    case "$INIT_SYS" in
+        systemd)
+            if [ "$action" = "status" ]; then systemctl status sing-box --no-pager; else systemctl "$action" sing-box; fi ;;
+        openrc) rc-service sing-box "$action" ;;
+        procd)
+            case "$action" in
+                start|stop|restart|reload) /etc/init.d/sing-box "$action" ;;
+                status) /etc/init.d/sing-box status 2>/dev/null || ubus call service list '{"name":"sing-box"}' 2>/dev/null || echo "procd: sing-box" ;;
+                enable) /etc/init.d/sing-box enable ;;
+                disable) /etc/init.d/sing-box disable ;;
+            esac ;;
+        runit)
+            case "$action" in
+                start) sv up sing-box ;;
+                stop) sv down sing-box ;;
+                restart) sv restart sing-box ;;
+                status) sv status sing-box ;;
+                enable) ln -sf /etc/sv/sing-box /var/service/sing-box 2>/dev/null || ln -sf /etc/sv/sing-box /etc/runit/runsvdir/default/sing-box ;;
+                disable) rm -f /var/service/sing-box /etc/runit/runsvdir/default/sing-box ;;
+            esac ;;
+        sysv|*)
+            if [ -x /etc/init.d/sing-box ]; then /etc/init.d/sing-box "$action"
+            elif command -v service >/dev/null 2>&1; then service sing-box "$action"
+            else err "未知 init 系统，无法 $action sing-box"; return 1; fi ;;
+    esac
+}
+
+# 按 init 写服务文件并启用+重启；$1=sing-box 二进制路径
+setup_service_by_init() {
+    local bin="${1:-$(command -v sing-box || echo /usr/local/bin/sing-box)}"
+    case "$INIT_SYS" in
+        systemd)
+            cat > /etc/systemd/system/sing-box.service <<EOF
+[Unit]
+Description=Sing-box Proxy Server
+Documentation=https://sing-box.sagernet.org
+After=network.target nss-lookup.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/etc/sing-box
+ExecStart=$bin run -c /etc/sing-box/config.json
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=10s
+LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box /var/log
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload
+            systemctl enable sing-box >/dev/null 2>&1 || true
+            systemctl restart sing-box ;;
+        openrc)
+            cat > /etc/init.d/sing-box <<EOF
+#!/sbin/openrc-run
+name="sing-box"
+description="Sing-box Proxy Server"
+command="$bin"
+command_args="run -c /etc/sing-box/config.json"
+pidfile="/run/\${RC_SVCNAME}.pid"
+command_background="yes"
+output_log="/var/log/sing-box.log"
+error_log="/var/log/sing-box.err"
+supervisor=supervise-daemon
+supervise_daemon_args="--respawn-max 0 --respawn-delay 5"
+depend() {
+    need net
+    after firewall
+}
+start_pre() {
+    checkpath --directory --mode 0755 /var/log
+    checkpath --directory --mode 0755 /run
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            rc-update add sing-box default >/dev/null 2>&1 || true
+            rc-service sing-box restart ;;
+        procd)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command $bin run -c /etc/sing-box/config.json
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param limits nofile="1048576"
+    procd_close_instance
+}
+service_triggers() {
+    procd_add_reload_trigger "sing-box"
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            /etc/init.d/sing-box enable
+            /etc/init.d/sing-box restart ;;
+        runit)
+            mkdir -p /etc/sv/sing-box/log
+            cat > /etc/sv/sing-box/run <<EOF
+#!/bin/sh
+exec 2>&1
+exec $bin run -c /etc/sing-box/config.json
+EOF
+            cat > /etc/sv/sing-box/log/run <<'EOF'
+#!/bin/sh
+exec svlogd -tt /var/log/sing-box
+EOF
+            chmod +x /etc/sv/sing-box/run /etc/sv/sing-box/log/run
+            mkdir -p /var/log/sing-box
+            svc_ctl enable
+            sleep 2
+            sv restart sing-box 2>/dev/null || sv up sing-box ;;
+        sysv|*)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          sing-box
+# Required-Start:    \$network \$remote_fs
+# Required-Stop:     \$network \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Sing-box Proxy Server
+### END INIT INFO
+BIN="$bin"
+CONF="/etc/sing-box/config.json"
+PIDFILE="/var/run/sing-box.pid"
+case "\$1" in
+    start)
+        echo "Starting sing-box..."
+        nohup "\$BIN" run -c "\$CONF" >>/var/log/sing-box.log 2>>/var/log/sing-box.err &
+        echo \$! > "\$PIDFILE" ;;
+    stop)
+        [ -f "\$PIDFILE" ] && kill "\$(cat \$PIDFILE)" 2>/dev/null; rm -f "\$PIDFILE" ;;
+    restart) "\$0" stop; sleep 1; "\$0" start ;;
+    status)
+        if [ -f "\$PIDFILE" ] && kill -0 "\$(cat \$PIDFILE)" 2>/dev/null; then echo "sing-box running"; else echo "sing-box not running"; exit 3; fi ;;
+    *) echo "Usage: \$0 {start|stop|restart|status}"; exit 1 ;;
+esac
+EOF
+            chmod +x /etc/init.d/sing-box
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d sing-box defaults >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --add sing-box 2>/dev/null || true; fi
+            /etc/init.d/sing-box restart ;;
+    esac
+}
+
+# 按 init+包管理器卸载清理（不删配置目录，由调用方处理）
+uninstall_service_and_pkg() {
+    svc_ctl stop 2>/dev/null || true
+    case "$INIT_SYS" in
+        systemd)
+            systemctl disable sing-box >/dev/null 2>&1 || true
+            rm -f /etc/systemd/system/sing-box.service
+            systemctl daemon-reload >/dev/null 2>&1 || true ;;
+        openrc)
+            rc-update del sing-box default 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        procd)
+            /etc/init.d/sing-box disable 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        runit)
+            svc_ctl disable 2>/dev/null || true
+            rm -rf /etc/sv/sing-box ;;
+        sysv|*)
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d -f sing-box remove >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --del sing-box 2>/dev/null || true; fi
+            rm -f /etc/init.d/sing-box ;;
+    esac
+    case "$PKG_MGR" in
+        apt) apt purge -y sing-box >/dev/null 2>&1 || true ;;
+        dnf) dnf remove -y sing-box >/dev/null 2>&1 || true ;;
+        yum) yum remove -y sing-box >/dev/null 2>&1 || true ;;
+        pacman) pacman -Rns --noconfirm sing-box >/dev/null 2>&1 || true ;;
+        apk) apk del sing-box >/dev/null 2>&1 || true ;;
+        zypper) zypper --non-interactive remove sing-box >/dev/null 2>&1 || true ;;
+        opkg) opkg remove sing-box >/dev/null 2>&1 || true ;;
+        xbps) xbps-remove -y sing-box >/dev/null 2>&1 || true ;;
+        emerge) emerge --ask=n --unmerge net-proxy/sing-box >/dev/null 2>&1 || true ;;
+        nix) warn "NixOS 请自行从声明式配置/nix-env 移除 sing-box" ;;
+    esac
+    rm -f /usr/local/bin/sing-box
+}
+
 detect_os
-info "检测到系统: $OS (${OS_ID:-unknown})"
+info "检测到系统: $(os_summary)"
 secure_perms
 
 # -----------------------
@@ -198,35 +593,11 @@ check_system_time
 # -----------------------
 # 安装依赖
 install_deps() {
-    info "安装系统依赖..."
-    
-    case "$OS" in
-        alpine)
-            apk update || { err "apk update 失败"; exit 1; }
-            apk add --no-cache bash curl ca-certificates openssl openrc jq || {
-                err "依赖安装失败"
-                exit 1
-            }
-            ;;
-        debian)
-            export DEBIAN_FRONTEND=noninteractive
-            apt-get update -y || { err "apt update 失败"; exit 1; }
-            apt-get install -y curl ca-certificates openssl jq || {
-                err "依赖安装失败"
-                exit 1
-            }
-            ;;
-        redhat)
-            yum install -y curl ca-certificates openssl jq || {
-                err "依赖安装失败"
-                exit 1
-            }
-            ;;
-        *)
-            warn "未识别的系统类型,尝试继续..."
-            ;;
-    esac
-    
+    info "安装系统依赖（包管理器: $PKG_MGR）..."
+    if ! install_deps_by_pkg; then
+        err "依赖安装失败"
+        exit 1
+    fi
     info "依赖安装完成"
 }
 
@@ -904,21 +1275,8 @@ install_singbox() {
         fi
     fi
 
-    case "$OS" in
-        alpine|debian|redhat)
-            if [ "$SINGBOX_VERSION" = "latest" ]; then
-                info "安装 sing-box 最新版（未锁定）"
-                bash <(curl -fsSL https://sing-box.app/install.sh) || { err "sing-box 安装失败"; exit 1; }
-            else
-                info "安装 sing-box 锁定版本: $SINGBOX_VERSION"
-                bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION" || { err "sing-box 安装失败"; exit 1; }
-            fi
-            ;;
-        *)
-            err "未支持的系统,无法安装 sing-box"
-            exit 1
-            ;;
-    esac
+    info "安装 sing-box（版本: $SINGBOX_VERSION，发行版: $OS_NAME，包管理器: $PKG_MGR）"
+    install_singbox_any || { err "sing-box 安装失败"; exit 1; }
 
     if ! command -v sing-box >/dev/null 2>&1; then
         err "sing-box 安装后未找到可执行文件"
@@ -1360,104 +1718,23 @@ info "配置生成完成，准备设置服务..."
 # -----------------------
 # 设置服务
 setup_service() {
-    info "配置系统服务..."
-    
-    if [ "$OS" = "alpine" ]; then
-        SERVICE_PATH="/etc/init.d/sing-box"
-        
-        cat > "$SERVICE_PATH" <<'OPENRC'
-#!/sbin/openrc-run
-
-name="sing-box"
-description="Sing-box Proxy Server"
-command="/usr/bin/sing-box"
-command_args="run -c /etc/sing-box/config.json"
-pidfile="/run/${RC_SVCNAME}.pid"
-command_background="yes"
-output_log="/var/log/sing-box.log"
-error_log="/var/log/sing-box.err"
-# 自动拉起（程序崩溃、OOM、被 kill 后自动恢复）
-supervisor=supervise-daemon
-supervise_daemon_args="--respawn-max 0 --respawn-delay 5"
-
-depend() {
-    need net
-    after firewall
-}
-
-start_pre() {
-    checkpath --directory --mode 0755 /var/log
-    checkpath --directory --mode 0755 /run
-}
-OPENRC
-        
-        chmod +x "$SERVICE_PATH"
-        rc-update add sing-box default >/dev/null 2>&1 || warn "添加开机自启失败"
-        rc-service sing-box restart || {
-            err "服务启动失败"
-            tail -20 /var/log/sing-box.err 2>/dev/null || tail -20 /var/log/sing-box.log 2>/dev/null || true
-            exit 1
-        }
-        
-        sleep 2
-        if rc-service sing-box status >/dev/null 2>&1; then
-            info "✅ OpenRC 服务已启动"
-        else
-            err "服务状态异常"
-            exit 1
-        fi
-        
-    else
-        SERVICE_PATH="/etc/systemd/system/sing-box.service"
-        
-        cat > "$SERVICE_PATH" <<'SYSTEMD'
-[Unit]
-Description=Sing-box Proxy Server
-Documentation=https://sing-box.sagernet.org
-After=network.target nss-lookup.target
-Wants=network.target
-
-[Service]
-Type=simple
-User=root
-WorkingDirectory=/etc/sing-box
-ExecStart=/usr/bin/sing-box run -c /etc/sing-box/config.json
-ExecReload=/bin/kill -HUP $MAINPID
-Restart=on-failure
-RestartSec=10s
-LimitNOFILE=1048576
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-ProtectSystem=strict
-ReadWritePaths=/etc/sing-box /var/log
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-LockPersonality=true
-RestrictRealtime=true
-
-[Install]
-WantedBy=multi-user.target
-SYSTEMD
-        
-        systemctl daemon-reload
-        systemctl enable sing-box >/dev/null 2>&1
-        systemctl restart sing-box || {
-            err "服务启动失败"
-            journalctl -u sing-box -n 30 --no-pager
-            exit 1
-        }
-        
-        sleep 2
-        if systemctl is-active sing-box >/dev/null 2>&1; then
-            info "✅ Systemd 服务已启动"
-        else
-            err "服务状态异常"
-            exit 1
-        fi
+    info "配置系统服务（init: $INIT_SYS）..."
+    local bin
+    bin=$(command -v sing-box || echo /usr/local/bin/sing-box)
+    if ! setup_service_by_init "$bin"; then
+        err "服务启动失败"
+        case "$INIT_SYS" in
+            systemd) journalctl -u sing-box -n 30 --no-pager 2>/dev/null || true ;;
+            *) tail -20 /var/log/sing-box.err 2>/dev/null || tail -20 /var/log/sing-box.log 2>/dev/null || true ;;
+        esac
+        exit 1
     fi
-    
-    info "服务配置完成: $SERVICE_PATH"
+    sleep 2
+    if svc_ctl status >/dev/null 2>&1; then
+        info "✅ 服务已启动（$INIT_SYS）"
+    else
+        warn "服务状态检查未通过，请手动确认: $(os_summary)"
+    fi
     verify_listening_ports
 }
 
@@ -1738,20 +2015,24 @@ generate_uris | while IFS= read -r line; do
 done
 show_qr_codes
 echo ""
-info "🔧 管理命令:"
-if [ "$OS" = "alpine" ]; then
-    echo "   启动: rc-service sing-box start"
-    echo "   停止: rc-service sing-box stop"
-    echo "   重启: rc-service sing-box restart"
-    echo "   状态: rc-service sing-box status"
-    echo "   日志: tail -f /var/log/sing-box.log"
-else
-    echo "   启动: systemctl start sing-box"
-    echo "   停止: systemctl stop sing-box"
-    echo "   重启: systemctl restart sing-box"
-    echo "   状态: systemctl status sing-box"
-    echo "   日志: journalctl -u sing-box -f"
-fi
+info "🔧 管理命令（init: $INIT_SYS）:"
+case "$INIT_SYS" in
+    systemd)
+        echo "   启动/停止/重启/状态: systemctl start|stop|restart|status sing-box"
+        echo "   日志: journalctl -u sing-box -f" ;;
+    openrc)
+        echo "   启动/停止/重启/状态: rc-service sing-box start|stop|restart|status"
+        echo "   日志: tail -f /var/log/sing-box.log" ;;
+    procd)
+        echo "   启动/停止/重启: /etc/init.d/sing-box start|stop|restart"
+        echo "   日志: logread | grep sing-box" ;;
+    runit)
+        echo "   启动/停止/重启/状态: sv up|down|restart|status sing-box"
+        echo "   日志: tail -f /var/log/sing-box/current" ;;
+    *)
+        echo "   启动/停止/重启/状态: /etc/init.d/sing-box start|stop|restart|status"
+        echo "   日志: tail -f /var/log/sing-box.log" ;;
+esac
 echo ""
 echo "=========================================="
 
@@ -1810,43 +2091,429 @@ CONFIG_PATH="/etc/sing-box/config.json"
 CACHE_FILE="/etc/sing-box/.config_cache"
 SERVICE_NAME="sing-box"
 
-# 检测系统
+# ============================================================
+# Linux 全发行版识别（安装器/面板/线路机共用同一套逻辑）
+# 版本策略：sing-box 是静态 Go 二进制，各发行版能跑的最新稳定版相同，
+# 统一锁定 SINGBOX_VERSION（默认见脚本头，可环境变量覆盖，=latest 不锁定）；
+# 差异只在包格式与 init 系统。有官方包的走官方安装器，
+# 官方包装不上或无官方包的发行版自动回退 GitHub Release tar.gz 直装同一版本。
+# ============================================================
 detect_os() {
-    if [ -f /etc/os-release ]; then
-        . /etc/os-release
-        ID="${ID:-}"
-        ID_LIKE="${ID_LIKE:-}"
-    else
-        ID=""
-        ID_LIKE=""
+    local osr="${OS_RELEASE_FILE:-/etc/os-release}" k v
+    OS_ID=""; OS_ID_LIKE=""; OS_VERSION=""; OS_PRETTY=""; OS_NAME=""
+    if [ -f "$osr" ]; then
+        while IFS='=' read -r k v; do
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            case "$k" in
+                ID) OS_ID="$v" ;;
+                ID_LIKE) OS_ID_LIKE="$v" ;;
+                VERSION_ID) OS_VERSION="$v" ;;
+                PRETTY_NAME) OS_PRETTY="$v" ;;
+                NAME) OS_NAME="$v" ;;
+            esac
+        done < "$osr"
+    fi
+    OS_ID=$(echo "$OS_ID" | tr 'A-Z' 'a-z')
+    OS_ID_LIKE=$(echo "$OS_ID_LIKE" | tr 'A-Z' 'a-z')
+    [ -n "$OS_NAME" ] || OS_NAME="${OS_PRETTY:-$OS_ID}"
+    [ -n "$OS_NAME" ] || OS_NAME="Unknown Linux"
+
+    # 归族 + 包管理器：先认 ID，再按 ID_LIKE，最后按命令存在性兜底
+    OS="unknown"; PKG_MGR="unknown"
+    case "$OS_ID" in
+        ubuntu|debian|linuxmint|armbian|raspbian|kali|deepin|pop|elementary|mx|antix|devuan)
+            OS="debian"; PKG_MGR="apt" ;;
+        centos|rhel|rocky|almalinux|fedora|openeuler|ol|amzn|eurolinux|cloudlinux)
+            OS="redhat"; PKG_MGR="dnf" ;;
+        arch|manjaro|endeavouros|garuda|artix|archarm|arcolinux|cachyos)
+            OS="arch"; PKG_MGR="pacman" ;;
+        alpine|postmarketos) OS="alpine"; PKG_MGR="apk" ;;
+        opensuse-leap|opensuse-tumbleweed|opensuse|sles|sled|suse) OS="suse"; PKG_MGR="zypper" ;;
+        openwrt|immortalwrt) OS="openwrt"; PKG_MGR="opkg" ;;
+        nixos) OS="nixos"; PKG_MGR="nix" ;;
+        void) OS="void"; PKG_MGR="xbps" ;;
+        gentoo|funtoo|calculate) OS="gentoo"; PKG_MGR="emerge" ;;
+        slackware) OS="slackware"; PKG_MGR="unknown" ;;
+    esac
+    if [ "$PKG_MGR" = "unknown" ] && [ -n "$OS_ID_LIKE" ]; then
+        case " $OS_ID_LIKE " in
+            *" debian "*|*" ubuntu "*) OS="debian"; PKG_MGR="apt" ;;
+            *" rhel "*|*" fedora "*|*" centos "*) OS="redhat"; PKG_MGR="dnf" ;;
+            *" arch "*) OS="arch"; PKG_MGR="pacman" ;;
+            *" suse "*) OS="suse"; PKG_MGR="zypper" ;;
+            *" alpine "*) OS="alpine"; PKG_MGR="apk" ;;
+            *" openwrt "*) OS="openwrt"; PKG_MGR="opkg" ;;
+            *" gentoo "*) OS="gentoo"; PKG_MGR="emerge" ;;
+            *" slackware "*) OS="slackware" ;;
+        esac
+    fi
+    if [ "$PKG_MGR" = "unknown" ] && [ "$OS" = "unknown" ]; then
+        if command -v apt-get >/dev/null 2>&1; then PKG_MGR="apt"; [ "$OS" = "unknown" ] && OS="debian"
+        elif command -v dnf >/dev/null 2>&1; then PKG_MGR="dnf"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v yum >/dev/null 2>&1; then PKG_MGR="yum"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v pacman >/dev/null 2>&1; then PKG_MGR="pacman"; [ "$OS" = "unknown" ] && OS="arch"
+        elif command -v apk >/dev/null 2>&1; then PKG_MGR="apk"; [ "$OS" = "unknown" ] && OS="alpine"
+        elif command -v zypper >/dev/null 2>&1; then PKG_MGR="zypper"; [ "$OS" = "unknown" ] && OS="suse"
+        elif command -v opkg >/dev/null 2>&1; then PKG_MGR="opkg"; [ "$OS" = "unknown" ] && OS="openwrt"
+        elif command -v xbps-install >/dev/null 2>&1; then PKG_MGR="xbps"; [ "$OS" = "unknown" ] && OS="void"
+        elif command -v emerge >/dev/null 2>&1; then PKG_MGR="emerge"; [ "$OS" = "unknown" ] && OS="gentoo"
+        elif command -v nix-env >/dev/null 2>&1; then PKG_MGR="nix"; [ "$OS" = "unknown" ] && OS="nixos"
+        fi
+    fi
+    # 老红帽系只有 yum 没有 dnf
+    if [ "$PKG_MGR" = "dnf" ] && ! command -v dnf >/dev/null 2>&1 && command -v yum >/dev/null 2>&1; then
+        PKG_MGR="yum"
     fi
 
-    if echo "$ID $ID_LIKE" | grep -qi "alpine"; then
-        OS="alpine"
-    elif echo "$ID $ID_LIKE" | grep -Ei "debian|ubuntu" >/dev/null; then
-        OS="debian"
-    elif echo "$ID $ID_LIKE" | grep -Ei "centos|rhel|fedora" >/dev/null; then
-        OS="redhat"
-    else
-        OS="unknown"
+    # 架构 → sing-box 发布包架构
+    ARCH=$(uname -m 2>/dev/null || echo unknown)
+    case "$ARCH" in
+        x86_64|amd64) SB_ARCH="amd64" ;;
+        aarch64|arm64) SB_ARCH="arm64" ;;
+        armv7l|armv7|armhf) SB_ARCH="armv7" ;;
+        armv6l|armv6) SB_ARCH="armv6" ;;
+        i386|i686|x86) SB_ARCH="386" ;;
+        riscv64) SB_ARCH="riscv64" ;;
+        loongarch64|loong64) SB_ARCH="loong64" ;;
+        mips64) SB_ARCH="mips64" ;;
+        mips) SB_ARCH="mips" ;;
+        s390x) SB_ARCH="s390x" ;;
+        ppc64le) SB_ARCH="ppc64le" ;;
+        *) SB_ARCH="$ARCH" ;;
+    esac
+
+    # libc：musl 系统选 -musl 包
+    LIBC="glibc"
+    if [ "$OS" = "alpine" ] || [ "$OS" = "openwrt" ] || ldd --version 2>&1 | grep -qi musl || ls /lib/ld-musl-* >/dev/null 2>&1; then
+        LIBC="musl"
     fi
+
+    # init 系统：发行版强提示优先，其次看 PID 1 与标志文件
+    if [ -n "${INIT_SYS_OVERRIDE:-}" ]; then
+        INIT_SYS="$INIT_SYS_OVERRIDE"
+    elif [ "$OS" = "openwrt" ]; then
+        INIT_SYS="procd"
+    elif [ "$OS" = "void" ]; then
+        INIT_SYS="runit"
+    elif [ "$OS" = "alpine" ]; then
+        INIT_SYS="openrc"
+    else
+        local pid1=""
+        pid1=$(cat /proc/1/comm 2>/dev/null || true)
+        if [ -d /run/systemd/system ] || [ "$pid1" = "systemd" ]; then
+            INIT_SYS="systemd"
+        elif [ "$pid1" = "openrc-init" ] || { command -v rc-service >/dev/null 2>&1 && [ -d /run/openrc ]; }; then
+            INIT_SYS="openrc"
+        elif [ "$OS" = "alpine" ] || [ "$OS" = "gentoo" ]; then
+            INIT_SYS="openrc"
+        elif [ -d /etc/sv ] && command -v sv >/dev/null 2>&1; then
+            INIT_SYS="runit"
+        elif [ -d /etc/init.d ]; then
+            INIT_SYS="sysv"
+        else
+            INIT_SYS="unknown"
+        fi
+    fi
+    export OS OS_ID OS_ID_LIKE OS_NAME OS_VERSION OS_PRETTY PKG_MGR INIT_SYS ARCH SB_ARCH LIBC
+}
+
+# 一行系统摘要：系统名+版本+架构+包管理器+init
+os_summary() {
+    echo "${OS_PRETTY:-$OS_NAME} | 内核架构 $ARCH | 包管理器 $PKG_MGR | init $INIT_SYS | libc $LIBC"
+}
+
+# 按包管理器安装依赖 curl ca-certificates openssl jq bash（及 ss 工具）
+install_deps_by_pkg() {
+    case "$PKG_MGR" in
+        apt)
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y && apt-get install -y curl ca-certificates openssl jq iproute2 ;;
+        dnf) dnf install -y curl ca-certificates openssl jq iproute ;;
+        yum) yum install -y curl ca-certificates openssl jq iproute ;;
+        pacman) pacman -Sy --noconfirm --needed curl ca-certificates openssl jq iproute2 ;;
+        apk) apk update && apk add --no-cache bash curl ca-certificates openssl openrc jq iproute2 ;;
+        zypper) zypper --non-interactive refresh && zypper --non-interactive install curl ca-certificates openssl jq iproute2 ;;
+        opkg)
+            opkg update && opkg install curl ca-certificates openssl-util jq bash ip-full ;;
+        xbps) xbps-install -Sy curl ca-certificates openssl jq iproute2 ;;
+        emerge) emerge --ask=n net-misc/curl app-misc/ca-certificates dev-libs/openssl app-misc/jq sys-apps/iproute2 ;;
+        nix)
+            warn "NixOS 建议声明式安装：environment.systemPackages 加入 sing-box curl jq openssl，或 nix-env -iA nixpkgs.sing-box"
+            warn "脚本将改用官方 tar.gz 直装二进制到 /usr/local/bin（重启/重建系统后可能需重装）"
+            return 0 ;;
+        *)
+            warn "未知包管理器，跳过依赖安装，请确认已有 curl/openssl/jq/bash"
+            return 0 ;;
+    esac
+}
+
+# 官方安装器（apt/dnf/yum/pacman/apk/opkg 有官方包格式）
+install_singbox_official() {
+    if [ "${SINGBOX_VERSION:-latest}" = "latest" ]; then
+        bash <(curl -fsSL https://sing-box.app/install.sh)
+    else
+        bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION"
+    fi
+}
+
+# GitHub Release tar.gz 直装（无官方包的发行版 / 官方包装不上时回退，同一锁定版本）
+install_singbox_tarball() {
+    local ver="${SINGBOX_VERSION:-latest}" musl_suffix="" tmpdir url
+    if [ "$ver" = "latest" ]; then
+        ver=$(curl -fsSI https://github.com/SagerNet/sing-box/releases/latest 2>/dev/null \
+            | grep -i '^location:' | sed -E 's|.*/tag/v?||' | tr -d '\r\n ')
+        [ -n "$ver" ] || { err "无法解析 sing-box 最新版本号"; return 1; }
+    fi
+    [ "$LIBC" = "musl" ] && musl_suffix="-musl"
+    url="https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-linux-${SB_ARCH}${musl_suffix}.tar.gz"
+    tmpdir=$(mktemp -d /tmp/singbox-tar.XXXXXX) || return 1
+    info "直装 sing-box $ver（$SB_ARCH$musl_suffix）: $url"
+    if ! curl -fsSL --max-time 180 -o "$tmpdir/sb.tar.gz" "$url"; then
+        err "下载失败: $url（架构 $ARCH 是否有对应发布包？）"
+        rm -rf "$tmpdir"; return 1
+    fi
+    if ! tar -xzf "$tmpdir/sb.tar.gz" -C "$tmpdir"; then
+        err "解压失败"; rm -rf "$tmpdir"; return 1
+    fi
+    local bin
+    bin=$(find "$tmpdir" -maxdepth 2 -name sing-box -type f | head -n1)
+    [ -n "$bin" ] || { err "压缩包内未找到 sing-box 二进制"; rm -rf "$tmpdir"; return 1; }
+    mkdir -p /usr/local/bin
+    install -m 0755 "$bin" /usr/local/bin/sing-box || cp "$bin" /usr/local/bin/sing-box
+    chmod 755 /usr/local/bin/sing-box
+    rm -rf "$tmpdir"
+    if ! /usr/local/bin/sing-box version >/dev/null 2>&1; then
+        err "sing-box 二进制无法运行（架构/libc 不匹配？）"
+        return 1
+    fi
+    hash -r 2>/dev/null || true
+    info "sing-box 直装成功: $(/usr/local/bin/sing-box version 2>/dev/null | head -n1)"
+}
+
+# 统一入口：有官方包走官方安装器，失败自动回退 tar 直装；无官方包直接 tar
+install_singbox_any() {
+    case "$PKG_MGR" in
+        apt|dnf|yum|pacman|apk|opkg)
+            if install_singbox_official; then
+                return 0
+            fi
+            warn "官方包安装失败（老系统/源问题？），回退 tar.gz 直装同一版本"
+            install_singbox_tarball
+            ;;
+        *)
+            install_singbox_tarball
+            ;;
+    esac
+}
+
+# 服务控制分发（systemd/OpenRC/procd/runit/SysV）
+svc_ctl() {
+    local action="$1"
+    case "$INIT_SYS" in
+        systemd)
+            if [ "$action" = "status" ]; then systemctl status sing-box --no-pager; else systemctl "$action" sing-box; fi ;;
+        openrc) rc-service sing-box "$action" ;;
+        procd)
+            case "$action" in
+                start|stop|restart|reload) /etc/init.d/sing-box "$action" ;;
+                status) /etc/init.d/sing-box status 2>/dev/null || ubus call service list '{"name":"sing-box"}' 2>/dev/null || echo "procd: sing-box" ;;
+                enable) /etc/init.d/sing-box enable ;;
+                disable) /etc/init.d/sing-box disable ;;
+            esac ;;
+        runit)
+            case "$action" in
+                start) sv up sing-box ;;
+                stop) sv down sing-box ;;
+                restart) sv restart sing-box ;;
+                status) sv status sing-box ;;
+                enable) ln -sf /etc/sv/sing-box /var/service/sing-box 2>/dev/null || ln -sf /etc/sv/sing-box /etc/runit/runsvdir/default/sing-box ;;
+                disable) rm -f /var/service/sing-box /etc/runit/runsvdir/default/sing-box ;;
+            esac ;;
+        sysv|*)
+            if [ -x /etc/init.d/sing-box ]; then /etc/init.d/sing-box "$action"
+            elif command -v service >/dev/null 2>&1; then service sing-box "$action"
+            else err "未知 init 系统，无法 $action sing-box"; return 1; fi ;;
+    esac
+}
+
+# 按 init 写服务文件并启用+重启；$1=sing-box 二进制路径
+setup_service_by_init() {
+    local bin="${1:-$(command -v sing-box || echo /usr/local/bin/sing-box)}"
+    case "$INIT_SYS" in
+        systemd)
+            cat > /etc/systemd/system/sing-box.service <<EOF
+[Unit]
+Description=Sing-box Proxy Server
+Documentation=https://sing-box.sagernet.org
+After=network.target nss-lookup.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/etc/sing-box
+ExecStart=$bin run -c /etc/sing-box/config.json
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=10s
+LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box /var/log
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload
+            systemctl enable sing-box >/dev/null 2>&1 || true
+            systemctl restart sing-box ;;
+        openrc)
+            cat > /etc/init.d/sing-box <<EOF
+#!/sbin/openrc-run
+name="sing-box"
+description="Sing-box Proxy Server"
+command="$bin"
+command_args="run -c /etc/sing-box/config.json"
+pidfile="/run/\${RC_SVCNAME}.pid"
+command_background="yes"
+output_log="/var/log/sing-box.log"
+error_log="/var/log/sing-box.err"
+supervisor=supervise-daemon
+supervise_daemon_args="--respawn-max 0 --respawn-delay 5"
+depend() {
+    need net
+    after firewall
+}
+start_pre() {
+    checkpath --directory --mode 0755 /var/log
+    checkpath --directory --mode 0755 /run
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            rc-update add sing-box default >/dev/null 2>&1 || true
+            rc-service sing-box restart ;;
+        procd)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command $bin run -c /etc/sing-box/config.json
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param limits nofile="1048576"
+    procd_close_instance
+}
+service_triggers() {
+    procd_add_reload_trigger "sing-box"
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            /etc/init.d/sing-box enable
+            /etc/init.d/sing-box restart ;;
+        runit)
+            mkdir -p /etc/sv/sing-box/log
+            cat > /etc/sv/sing-box/run <<EOF
+#!/bin/sh
+exec 2>&1
+exec $bin run -c /etc/sing-box/config.json
+EOF
+            cat > /etc/sv/sing-box/log/run <<'EOF'
+#!/bin/sh
+exec svlogd -tt /var/log/sing-box
+EOF
+            chmod +x /etc/sv/sing-box/run /etc/sv/sing-box/log/run
+            mkdir -p /var/log/sing-box
+            svc_ctl enable
+            sleep 2
+            sv restart sing-box 2>/dev/null || sv up sing-box ;;
+        sysv|*)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          sing-box
+# Required-Start:    \$network \$remote_fs
+# Required-Stop:     \$network \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Sing-box Proxy Server
+### END INIT INFO
+BIN="$bin"
+CONF="/etc/sing-box/config.json"
+PIDFILE="/var/run/sing-box.pid"
+case "\$1" in
+    start)
+        echo "Starting sing-box..."
+        nohup "\$BIN" run -c "\$CONF" >>/var/log/sing-box.log 2>>/var/log/sing-box.err &
+        echo \$! > "\$PIDFILE" ;;
+    stop)
+        [ -f "\$PIDFILE" ] && kill "\$(cat \$PIDFILE)" 2>/dev/null; rm -f "\$PIDFILE" ;;
+    restart) "\$0" stop; sleep 1; "\$0" start ;;
+    status)
+        if [ -f "\$PIDFILE" ] && kill -0 "\$(cat \$PIDFILE)" 2>/dev/null; then echo "sing-box running"; else echo "sing-box not running"; exit 3; fi ;;
+    *) echo "Usage: \$0 {start|stop|restart|status}"; exit 1 ;;
+esac
+EOF
+            chmod +x /etc/init.d/sing-box
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d sing-box defaults >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --add sing-box 2>/dev/null || true; fi
+            /etc/init.d/sing-box restart ;;
+    esac
+}
+
+# 按 init+包管理器卸载清理（不删配置目录，由调用方处理）
+uninstall_service_and_pkg() {
+    svc_ctl stop 2>/dev/null || true
+    case "$INIT_SYS" in
+        systemd)
+            systemctl disable sing-box >/dev/null 2>&1 || true
+            rm -f /etc/systemd/system/sing-box.service
+            systemctl daemon-reload >/dev/null 2>&1 || true ;;
+        openrc)
+            rc-update del sing-box default 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        procd)
+            /etc/init.d/sing-box disable 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        runit)
+            svc_ctl disable 2>/dev/null || true
+            rm -rf /etc/sv/sing-box ;;
+        sysv|*)
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d -f sing-box remove >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --del sing-box 2>/dev/null || true; fi
+            rm -f /etc/init.d/sing-box ;;
+    esac
+    case "$PKG_MGR" in
+        apt) apt purge -y sing-box >/dev/null 2>&1 || true ;;
+        dnf) dnf remove -y sing-box >/dev/null 2>&1 || true ;;
+        yum) yum remove -y sing-box >/dev/null 2>&1 || true ;;
+        pacman) pacman -Rns --noconfirm sing-box >/dev/null 2>&1 || true ;;
+        apk) apk del sing-box >/dev/null 2>&1 || true ;;
+        zypper) zypper --non-interactive remove sing-box >/dev/null 2>&1 || true ;;
+        opkg) opkg remove sing-box >/dev/null 2>&1 || true ;;
+        xbps) xbps-remove -y sing-box >/dev/null 2>&1 || true ;;
+        emerge) emerge --ask=n --unmerge net-proxy/sing-box >/dev/null 2>&1 || true ;;
+        nix) warn "NixOS 请自行从声明式配置/nix-env 移除 sing-box" ;;
+    esac
+    rm -f /usr/local/bin/sing-box
 }
 
 detect_os
 
-# 服务控制
-service_start() {
-    [ "$OS" = "alpine" ] && rc-service "$SERVICE_NAME" start || systemctl start "$SERVICE_NAME"
-}
-service_stop() {
-    [ "$OS" = "alpine" ] && rc-service "$SERVICE_NAME" stop || systemctl stop "$SERVICE_NAME"
-}
-service_restart() {
-    [ "$OS" = "alpine" ] && rc-service "$SERVICE_NAME" restart || systemctl restart "$SERVICE_NAME"
-}
-service_status() {
-    [ "$OS" = "alpine" ] && rc-service "$SERVICE_NAME" status || systemctl status "$SERVICE_NAME" --no-pager
-}
+# 服务控制（按 init 分发）
+service_start() { svc_ctl start; }
+service_stop() { svc_ctl stop; }
+service_restart() { svc_ctl restart; }
+service_status() { svc_ctl status; }
 
 # 生成随机值
 rand_port() { shuf -i 10000-60000 -n 1 2>/dev/null || echo $((RANDOM % 50001 + 10000)); }
@@ -3024,11 +3691,7 @@ action_update() {
     if [ -n "$bin_path" ] && [ -f "$bin_path" ]; then
         cp -a "$bin_path" "${bin_path}.bak" 2>/dev/null || true
     fi
-    if [ "$SINGBOX_VERSION" = "latest" ]; then
-        bash <(curl -fsSL https://sing-box.app/install.sh) || { err "更新失败"; return 1; }
-    else
-        bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION" || { err "更新失败"; return 1; }
-    fi
+    install_singbox_any || { err "更新失败"; return 1; }
     # 兼容性检查：新二进制必须能通过现有配置校验，否则回滚二进制
     if [ -f "$CONFIG_PATH" ] && ! sing-box check -c "$CONFIG_PATH" >/dev/null 2>&1; then
         err "新版本与现有配置不兼容，正在回滚 sing-box 二进制"
@@ -3059,24 +3722,9 @@ action_uninstall() {
         info "配置已备份到: $backup_file"
     fi
 
-    info "正在卸载..."
-    service_stop || true
-    if [ "$OS" = "alpine" ]; then
-        rc-update del sing-box default 2>/dev/null || true
-        rm -f /etc/init.d/sing-box
-        apk del sing-box 2>/dev/null || true
-    else
-        systemctl stop sing-box 2>/dev/null || true
-        systemctl disable sing-box 2>/dev/null || true
-        rm -f /etc/systemd/system/sing-box.service
-        systemctl daemon-reload 2>/dev/null || true
-        if [ "$OS" = "redhat" ]; then
-            yum remove -y sing-box >/dev/null 2>&1 || dnf remove -y sing-box >/dev/null 2>&1 || true
-        else
-            apt purge -y sing-box >/dev/null 2>&1 || true
-        fi
-    fi
-    rm -rf /etc/sing-box /var/log/sing-box* /usr/local/bin/candies-sb /usr/bin/candies-sb /usr/bin/sing-box /root/node_names.txt /run/candies-sb.lock 2>/dev/null || true
+    info "正在卸载（$OS_NAME，包管理器 $PKG_MGR，init $INIT_SYS）..."
+    uninstall_service_and_pkg
+    rm -rf /etc/sing-box /var/log/sing-box* /usr/local/bin/candies-sb /usr/bin/candies-sb /root/node_names.txt /run/candies-sb.lock 2>/dev/null || true
     info "卸载完成（配置备份保留在: $backup_file）"
 }
 
@@ -3167,29 +3815,429 @@ err()  { echo -e "\033[1;31m[Candies-ERR]\033[0m $*" >&2; }
 
 [ "$(id -u)" != "0" ] && err "必须以 root 运行" && exit 1
 
-detect_os(){
-    . /etc/os-release 2>/dev/null || true
-    case "${ID:-}" in
-        alpine) OS=alpine ;;
-        debian|ubuntu) OS=debian ;;
-        centos|rhel|fedora) OS=redhat ;;
-        *) OS=unknown ;;
+# ============================================================
+# Linux 全发行版识别（安装器/面板/线路机共用同一套逻辑）
+# 版本策略：sing-box 是静态 Go 二进制，各发行版能跑的最新稳定版相同，
+# 统一锁定 SINGBOX_VERSION（默认见脚本头，可环境变量覆盖，=latest 不锁定）；
+# 差异只在包格式与 init 系统。有官方包的走官方安装器，
+# 官方包装不上或无官方包的发行版自动回退 GitHub Release tar.gz 直装同一版本。
+# ============================================================
+detect_os() {
+    local osr="${OS_RELEASE_FILE:-/etc/os-release}" k v
+    OS_ID=""; OS_ID_LIKE=""; OS_VERSION=""; OS_PRETTY=""; OS_NAME=""
+    if [ -f "$osr" ]; then
+        while IFS='=' read -r k v; do
+            v="${v%\"}"; v="${v#\"}"; v="${v%\'}"; v="${v#\'}"
+            case "$k" in
+                ID) OS_ID="$v" ;;
+                ID_LIKE) OS_ID_LIKE="$v" ;;
+                VERSION_ID) OS_VERSION="$v" ;;
+                PRETTY_NAME) OS_PRETTY="$v" ;;
+                NAME) OS_NAME="$v" ;;
+            esac
+        done < "$osr"
+    fi
+    OS_ID=$(echo "$OS_ID" | tr 'A-Z' 'a-z')
+    OS_ID_LIKE=$(echo "$OS_ID_LIKE" | tr 'A-Z' 'a-z')
+    [ -n "$OS_NAME" ] || OS_NAME="${OS_PRETTY:-$OS_ID}"
+    [ -n "$OS_NAME" ] || OS_NAME="Unknown Linux"
+
+    # 归族 + 包管理器：先认 ID，再按 ID_LIKE，最后按命令存在性兜底
+    OS="unknown"; PKG_MGR="unknown"
+    case "$OS_ID" in
+        ubuntu|debian|linuxmint|armbian|raspbian|kali|deepin|pop|elementary|mx|antix|devuan)
+            OS="debian"; PKG_MGR="apt" ;;
+        centos|rhel|rocky|almalinux|fedora|openeuler|ol|amzn|eurolinux|cloudlinux)
+            OS="redhat"; PKG_MGR="dnf" ;;
+        arch|manjaro|endeavouros|garuda|artix|archarm|arcolinux|cachyos)
+            OS="arch"; PKG_MGR="pacman" ;;
+        alpine|postmarketos) OS="alpine"; PKG_MGR="apk" ;;
+        opensuse-leap|opensuse-tumbleweed|opensuse|sles|sled|suse) OS="suse"; PKG_MGR="zypper" ;;
+        openwrt|immortalwrt) OS="openwrt"; PKG_MGR="opkg" ;;
+        nixos) OS="nixos"; PKG_MGR="nix" ;;
+        void) OS="void"; PKG_MGR="xbps" ;;
+        gentoo|funtoo|calculate) OS="gentoo"; PKG_MGR="emerge" ;;
+        slackware) OS="slackware"; PKG_MGR="unknown" ;;
+    esac
+    if [ "$PKG_MGR" = "unknown" ] && [ -n "$OS_ID_LIKE" ]; then
+        case " $OS_ID_LIKE " in
+            *" debian "*|*" ubuntu "*) OS="debian"; PKG_MGR="apt" ;;
+            *" rhel "*|*" fedora "*|*" centos "*) OS="redhat"; PKG_MGR="dnf" ;;
+            *" arch "*) OS="arch"; PKG_MGR="pacman" ;;
+            *" suse "*) OS="suse"; PKG_MGR="zypper" ;;
+            *" alpine "*) OS="alpine"; PKG_MGR="apk" ;;
+            *" openwrt "*) OS="openwrt"; PKG_MGR="opkg" ;;
+            *" gentoo "*) OS="gentoo"; PKG_MGR="emerge" ;;
+            *" slackware "*) OS="slackware" ;;
+        esac
+    fi
+    if [ "$PKG_MGR" = "unknown" ] && [ "$OS" = "unknown" ]; then
+        if command -v apt-get >/dev/null 2>&1; then PKG_MGR="apt"; [ "$OS" = "unknown" ] && OS="debian"
+        elif command -v dnf >/dev/null 2>&1; then PKG_MGR="dnf"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v yum >/dev/null 2>&1; then PKG_MGR="yum"; [ "$OS" = "unknown" ] && OS="redhat"
+        elif command -v pacman >/dev/null 2>&1; then PKG_MGR="pacman"; [ "$OS" = "unknown" ] && OS="arch"
+        elif command -v apk >/dev/null 2>&1; then PKG_MGR="apk"; [ "$OS" = "unknown" ] && OS="alpine"
+        elif command -v zypper >/dev/null 2>&1; then PKG_MGR="zypper"; [ "$OS" = "unknown" ] && OS="suse"
+        elif command -v opkg >/dev/null 2>&1; then PKG_MGR="opkg"; [ "$OS" = "unknown" ] && OS="openwrt"
+        elif command -v xbps-install >/dev/null 2>&1; then PKG_MGR="xbps"; [ "$OS" = "unknown" ] && OS="void"
+        elif command -v emerge >/dev/null 2>&1; then PKG_MGR="emerge"; [ "$OS" = "unknown" ] && OS="gentoo"
+        elif command -v nix-env >/dev/null 2>&1; then PKG_MGR="nix"; [ "$OS" = "unknown" ] && OS="nixos"
+        fi
+    fi
+    # 老红帽系只有 yum 没有 dnf
+    if [ "$PKG_MGR" = "dnf" ] && ! command -v dnf >/dev/null 2>&1 && command -v yum >/dev/null 2>&1; then
+        PKG_MGR="yum"
+    fi
+
+    # 架构 → sing-box 发布包架构
+    ARCH=$(uname -m 2>/dev/null || echo unknown)
+    case "$ARCH" in
+        x86_64|amd64) SB_ARCH="amd64" ;;
+        aarch64|arm64) SB_ARCH="arm64" ;;
+        armv7l|armv7|armhf) SB_ARCH="armv7" ;;
+        armv6l|armv6) SB_ARCH="armv6" ;;
+        i386|i686|x86) SB_ARCH="386" ;;
+        riscv64) SB_ARCH="riscv64" ;;
+        loongarch64|loong64) SB_ARCH="loong64" ;;
+        mips64) SB_ARCH="mips64" ;;
+        mips) SB_ARCH="mips" ;;
+        s390x) SB_ARCH="s390x" ;;
+        ppc64le) SB_ARCH="ppc64le" ;;
+        *) SB_ARCH="$ARCH" ;;
+    esac
+
+    # libc：musl 系统选 -musl 包
+    LIBC="glibc"
+    if [ "$OS" = "alpine" ] || [ "$OS" = "openwrt" ] || ldd --version 2>&1 | grep -qi musl || ls /lib/ld-musl-* >/dev/null 2>&1; then
+        LIBC="musl"
+    fi
+
+    # init 系统：发行版强提示优先，其次看 PID 1 与标志文件
+    if [ -n "${INIT_SYS_OVERRIDE:-}" ]; then
+        INIT_SYS="$INIT_SYS_OVERRIDE"
+    elif [ "$OS" = "openwrt" ]; then
+        INIT_SYS="procd"
+    elif [ "$OS" = "void" ]; then
+        INIT_SYS="runit"
+    elif [ "$OS" = "alpine" ]; then
+        INIT_SYS="openrc"
+    else
+        local pid1=""
+        pid1=$(cat /proc/1/comm 2>/dev/null || true)
+        if [ -d /run/systemd/system ] || [ "$pid1" = "systemd" ]; then
+            INIT_SYS="systemd"
+        elif [ "$pid1" = "openrc-init" ] || { command -v rc-service >/dev/null 2>&1 && [ -d /run/openrc ]; }; then
+            INIT_SYS="openrc"
+        elif [ "$OS" = "alpine" ] || [ "$OS" = "gentoo" ]; then
+            INIT_SYS="openrc"
+        elif [ -d /etc/sv ] && command -v sv >/dev/null 2>&1; then
+            INIT_SYS="runit"
+        elif [ -d /etc/init.d ]; then
+            INIT_SYS="sysv"
+        else
+            INIT_SYS="unknown"
+        fi
+    fi
+    export OS OS_ID OS_ID_LIKE OS_NAME OS_VERSION OS_PRETTY PKG_MGR INIT_SYS ARCH SB_ARCH LIBC
+}
+
+# 一行系统摘要：系统名+版本+架构+包管理器+init
+os_summary() {
+    echo "${OS_PRETTY:-$OS_NAME} | 内核架构 $ARCH | 包管理器 $PKG_MGR | init $INIT_SYS | libc $LIBC"
+}
+
+# 按包管理器安装依赖 curl ca-certificates openssl jq bash（及 ss 工具）
+install_deps_by_pkg() {
+    case "$PKG_MGR" in
+        apt)
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y && apt-get install -y curl ca-certificates openssl jq iproute2 ;;
+        dnf) dnf install -y curl ca-certificates openssl jq iproute ;;
+        yum) yum install -y curl ca-certificates openssl jq iproute ;;
+        pacman) pacman -Sy --noconfirm --needed curl ca-certificates openssl jq iproute2 ;;
+        apk) apk update && apk add --no-cache bash curl ca-certificates openssl openrc jq iproute2 ;;
+        zypper) zypper --non-interactive refresh && zypper --non-interactive install curl ca-certificates openssl jq iproute2 ;;
+        opkg)
+            opkg update && opkg install curl ca-certificates openssl-util jq bash ip-full ;;
+        xbps) xbps-install -Sy curl ca-certificates openssl jq iproute2 ;;
+        emerge) emerge --ask=n net-misc/curl app-misc/ca-certificates dev-libs/openssl app-misc/jq sys-apps/iproute2 ;;
+        nix)
+            warn "NixOS 建议声明式安装：environment.systemPackages 加入 sing-box curl jq openssl，或 nix-env -iA nixpkgs.sing-box"
+            warn "脚本将改用官方 tar.gz 直装二进制到 /usr/local/bin（重启/重建系统后可能需重装）"
+            return 0 ;;
+        *)
+            warn "未知包管理器，跳过依赖安装，请确认已有 curl/openssl/jq/bash"
+            return 0 ;;
     esac
 }
+
+# 官方安装器（apt/dnf/yum/pacman/apk/opkg 有官方包格式）
+install_singbox_official() {
+    if [ "${SINGBOX_VERSION:-latest}" = "latest" ]; then
+        bash <(curl -fsSL https://sing-box.app/install.sh)
+    else
+        bash <(curl -fsSL https://sing-box.app/install.sh) --version "$SINGBOX_VERSION"
+    fi
+}
+
+# GitHub Release tar.gz 直装（无官方包的发行版 / 官方包装不上时回退，同一锁定版本）
+install_singbox_tarball() {
+    local ver="${SINGBOX_VERSION:-latest}" musl_suffix="" tmpdir url
+    if [ "$ver" = "latest" ]; then
+        ver=$(curl -fsSI https://github.com/SagerNet/sing-box/releases/latest 2>/dev/null \
+            | grep -i '^location:' | sed -E 's|.*/tag/v?||' | tr -d '\r\n ')
+        [ -n "$ver" ] || { err "无法解析 sing-box 最新版本号"; return 1; }
+    fi
+    [ "$LIBC" = "musl" ] && musl_suffix="-musl"
+    url="https://github.com/SagerNet/sing-box/releases/download/v${ver}/sing-box-${ver}-linux-${SB_ARCH}${musl_suffix}.tar.gz"
+    tmpdir=$(mktemp -d /tmp/singbox-tar.XXXXXX) || return 1
+    info "直装 sing-box $ver（$SB_ARCH$musl_suffix）: $url"
+    if ! curl -fsSL --max-time 180 -o "$tmpdir/sb.tar.gz" "$url"; then
+        err "下载失败: $url（架构 $ARCH 是否有对应发布包？）"
+        rm -rf "$tmpdir"; return 1
+    fi
+    if ! tar -xzf "$tmpdir/sb.tar.gz" -C "$tmpdir"; then
+        err "解压失败"; rm -rf "$tmpdir"; return 1
+    fi
+    local bin
+    bin=$(find "$tmpdir" -maxdepth 2 -name sing-box -type f | head -n1)
+    [ -n "$bin" ] || { err "压缩包内未找到 sing-box 二进制"; rm -rf "$tmpdir"; return 1; }
+    mkdir -p /usr/local/bin
+    install -m 0755 "$bin" /usr/local/bin/sing-box || cp "$bin" /usr/local/bin/sing-box
+    chmod 755 /usr/local/bin/sing-box
+    rm -rf "$tmpdir"
+    if ! /usr/local/bin/sing-box version >/dev/null 2>&1; then
+        err "sing-box 二进制无法运行（架构/libc 不匹配？）"
+        return 1
+    fi
+    hash -r 2>/dev/null || true
+    info "sing-box 直装成功: $(/usr/local/bin/sing-box version 2>/dev/null | head -n1)"
+}
+
+# 统一入口：有官方包走官方安装器，失败自动回退 tar 直装；无官方包直接 tar
+install_singbox_any() {
+    case "$PKG_MGR" in
+        apt|dnf|yum|pacman|apk|opkg)
+            if install_singbox_official; then
+                return 0
+            fi
+            warn "官方包安装失败（老系统/源问题？），回退 tar.gz 直装同一版本"
+            install_singbox_tarball
+            ;;
+        *)
+            install_singbox_tarball
+            ;;
+    esac
+}
+
+# 服务控制分发（systemd/OpenRC/procd/runit/SysV）
+svc_ctl() {
+    local action="$1"
+    case "$INIT_SYS" in
+        systemd)
+            if [ "$action" = "status" ]; then systemctl status sing-box --no-pager; else systemctl "$action" sing-box; fi ;;
+        openrc) rc-service sing-box "$action" ;;
+        procd)
+            case "$action" in
+                start|stop|restart|reload) /etc/init.d/sing-box "$action" ;;
+                status) /etc/init.d/sing-box status 2>/dev/null || ubus call service list '{"name":"sing-box"}' 2>/dev/null || echo "procd: sing-box" ;;
+                enable) /etc/init.d/sing-box enable ;;
+                disable) /etc/init.d/sing-box disable ;;
+            esac ;;
+        runit)
+            case "$action" in
+                start) sv up sing-box ;;
+                stop) sv down sing-box ;;
+                restart) sv restart sing-box ;;
+                status) sv status sing-box ;;
+                enable) ln -sf /etc/sv/sing-box /var/service/sing-box 2>/dev/null || ln -sf /etc/sv/sing-box /etc/runit/runsvdir/default/sing-box ;;
+                disable) rm -f /var/service/sing-box /etc/runit/runsvdir/default/sing-box ;;
+            esac ;;
+        sysv|*)
+            if [ -x /etc/init.d/sing-box ]; then /etc/init.d/sing-box "$action"
+            elif command -v service >/dev/null 2>&1; then service sing-box "$action"
+            else err "未知 init 系统，无法 $action sing-box"; return 1; fi ;;
+    esac
+}
+
+# 按 init 写服务文件并启用+重启；$1=sing-box 二进制路径
+setup_service_by_init() {
+    local bin="${1:-$(command -v sing-box || echo /usr/local/bin/sing-box)}"
+    case "$INIT_SYS" in
+        systemd)
+            cat > /etc/systemd/system/sing-box.service <<EOF
+[Unit]
+Description=Sing-box Proxy Server
+Documentation=https://sing-box.sagernet.org
+After=network.target nss-lookup.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=root
+WorkingDirectory=/etc/sing-box
+ExecStart=$bin run -c /etc/sing-box/config.json
+ExecReload=/bin/kill -HUP \$MAINPID
+Restart=on-failure
+RestartSec=10s
+LimitNOFILE=1048576
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+ReadWritePaths=/etc/sing-box /var/log
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+LockPersonality=true
+RestrictRealtime=true
+
+[Install]
+WantedBy=multi-user.target
+EOF
+            systemctl daemon-reload
+            systemctl enable sing-box >/dev/null 2>&1 || true
+            systemctl restart sing-box ;;
+        openrc)
+            cat > /etc/init.d/sing-box <<EOF
+#!/sbin/openrc-run
+name="sing-box"
+description="Sing-box Proxy Server"
+command="$bin"
+command_args="run -c /etc/sing-box/config.json"
+pidfile="/run/\${RC_SVCNAME}.pid"
+command_background="yes"
+output_log="/var/log/sing-box.log"
+error_log="/var/log/sing-box.err"
+supervisor=supervise-daemon
+supervise_daemon_args="--respawn-max 0 --respawn-delay 5"
+depend() {
+    need net
+    after firewall
+}
+start_pre() {
+    checkpath --directory --mode 0755 /var/log
+    checkpath --directory --mode 0755 /run
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            rc-update add sing-box default >/dev/null 2>&1 || true
+            rc-service sing-box restart ;;
+        procd)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh /etc/rc.common
+START=99
+STOP=10
+USE_PROCD=1
+start_service() {
+    procd_open_instance
+    procd_set_param command $bin run -c /etc/sing-box/config.json
+    procd_set_param respawn 3600 5 0
+    procd_set_param stdout 1
+    procd_set_param stderr 1
+    procd_set_param limits nofile="1048576"
+    procd_close_instance
+}
+service_triggers() {
+    procd_add_reload_trigger "sing-box"
+}
+EOF
+            chmod +x /etc/init.d/sing-box
+            /etc/init.d/sing-box enable
+            /etc/init.d/sing-box restart ;;
+        runit)
+            mkdir -p /etc/sv/sing-box/log
+            cat > /etc/sv/sing-box/run <<EOF
+#!/bin/sh
+exec 2>&1
+exec $bin run -c /etc/sing-box/config.json
+EOF
+            cat > /etc/sv/sing-box/log/run <<'EOF'
+#!/bin/sh
+exec svlogd -tt /var/log/sing-box
+EOF
+            chmod +x /etc/sv/sing-box/run /etc/sv/sing-box/log/run
+            mkdir -p /var/log/sing-box
+            svc_ctl enable
+            sleep 2
+            sv restart sing-box 2>/dev/null || sv up sing-box ;;
+        sysv|*)
+            cat > /etc/init.d/sing-box <<EOF
+#!/bin/sh
+### BEGIN INIT INFO
+# Provides:          sing-box
+# Required-Start:    \$network \$remote_fs
+# Required-Stop:     \$network \$remote_fs
+# Default-Start:     2 3 4 5
+# Default-Stop:      0 1 6
+# Short-Description: Sing-box Proxy Server
+### END INIT INFO
+BIN="$bin"
+CONF="/etc/sing-box/config.json"
+PIDFILE="/var/run/sing-box.pid"
+case "\$1" in
+    start)
+        echo "Starting sing-box..."
+        nohup "\$BIN" run -c "\$CONF" >>/var/log/sing-box.log 2>>/var/log/sing-box.err &
+        echo \$! > "\$PIDFILE" ;;
+    stop)
+        [ -f "\$PIDFILE" ] && kill "\$(cat \$PIDFILE)" 2>/dev/null; rm -f "\$PIDFILE" ;;
+    restart) "\$0" stop; sleep 1; "\$0" start ;;
+    status)
+        if [ -f "\$PIDFILE" ] && kill -0 "\$(cat \$PIDFILE)" 2>/dev/null; then echo "sing-box running"; else echo "sing-box not running"; exit 3; fi ;;
+    *) echo "Usage: \$0 {start|stop|restart|status}"; exit 1 ;;
+esac
+EOF
+            chmod +x /etc/init.d/sing-box
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d sing-box defaults >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --add sing-box 2>/dev/null || true; fi
+            /etc/init.d/sing-box restart ;;
+    esac
+}
+
+# 按 init+包管理器卸载清理（不删配置目录，由调用方处理）
+uninstall_service_and_pkg() {
+    svc_ctl stop 2>/dev/null || true
+    case "$INIT_SYS" in
+        systemd)
+            systemctl disable sing-box >/dev/null 2>&1 || true
+            rm -f /etc/systemd/system/sing-box.service
+            systemctl daemon-reload >/dev/null 2>&1 || true ;;
+        openrc)
+            rc-update del sing-box default 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        procd)
+            /etc/init.d/sing-box disable 2>/dev/null || true
+            rm -f /etc/init.d/sing-box ;;
+        runit)
+            svc_ctl disable 2>/dev/null || true
+            rm -rf /etc/sv/sing-box ;;
+        sysv|*)
+            if command -v update-rc.d >/dev/null 2>&1; then update-rc.d -f sing-box remove >/dev/null 2>&1 || true
+            elif command -v chkconfig >/dev/null 2>&1; then chkconfig --del sing-box 2>/dev/null || true; fi
+            rm -f /etc/init.d/sing-box ;;
+    esac
+    case "$PKG_MGR" in
+        apt) apt purge -y sing-box >/dev/null 2>&1 || true ;;
+        dnf) dnf remove -y sing-box >/dev/null 2>&1 || true ;;
+        yum) yum remove -y sing-box >/dev/null 2>&1 || true ;;
+        pacman) pacman -Rns --noconfirm sing-box >/dev/null 2>&1 || true ;;
+        apk) apk del sing-box >/dev/null 2>&1 || true ;;
+        zypper) zypper --non-interactive remove sing-box >/dev/null 2>&1 || true ;;
+        opkg) opkg remove sing-box >/dev/null 2>&1 || true ;;
+        xbps) xbps-remove -y sing-box >/dev/null 2>&1 || true ;;
+        emerge) emerge --ask=n --unmerge net-proxy/sing-box >/dev/null 2>&1 || true ;;
+        nix) warn "NixOS 请自行从声明式配置/nix-env 移除 sing-box" ;;
+    esac
+    rm -f /usr/local/bin/sing-box
+}
+
+SINGBOX_VERSION="${SINGBOX_VERSION:-1.14.10}"
 detect_os
-
+info "检测到系统: $(os_summary)"
 info "安装依赖..."
-case "$OS" in
-    alpine) apk update; apk add --no-cache curl jq bash openssl ca-certificates ;;
-    debian) apt-get update -y; apt-get install -y curl jq bash openssl ca-certificates ;;
-    redhat) yum install -y curl jq bash openssl ca-certificates ;;
-esac
-
+install_deps_by_pkg || err "依赖安装失败，尝试继续"
 info "安装 sing-box..."
-case "$OS" in
-    alpine) apk add --repository=http://dl-cdn.alpinelinux.org/alpine/edge/community sing-box ;;
-    *) bash <(curl -fsSL https://sing-box.app/install.sh) --version "${SINGBOX_VERSION:-1.14.10}" ;;
-esac
+install_singbox_any || { err "sing-box 安装失败"; exit 1; }
 
 UUID=$(cat /proc/sys/kernel/random/uuid 2>/dev/null || echo "00000000-0000-0000-0000-000000000000")
 
@@ -3241,48 +4289,7 @@ cat > /etc/sing-box/config.json <<EOF
 }
 EOF
 
-if [ "$OS" = "alpine" ]; then
-    cat > /etc/init.d/sing-box <<'SVC'
-#!/sbin/openrc-run
-name="sing-box"
-command="/usr/bin/sing-box"
-command_args="run -c /etc/sing-box/config.json"
-command_background="yes"
-pidfile="/run/sing-box.pid"
-supervisor=supervise-daemon
-supervise_daemon_args="--respawn-max 0 --respawn-delay 5"
-
-depend() { need net; }
-SVC
-    chmod +x /etc/init.d/sing-box
-    rc-update add sing-box default
-    rc-service sing-box restart
-else
-    cat > /etc/systemd/system/sing-box.service <<'SYSTEMD'
-[Unit]
-Description=Sing-box Relay
-After=network.target
-[Service]
-ExecStart=/usr/bin/sing-box run -c /etc/sing-box/config.json
-Restart=on-failure
-RestartSec=10s
-LimitNOFILE=1048576
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-ProtectSystem=strict
-ReadWritePaths=/etc/sing-box /var/log
-CapabilityBoundingSet=CAP_NET_BIND_SERVICE
-AmbientCapabilities=CAP_NET_BIND_SERVICE
-LockPersonality=true
-RestrictRealtime=true
-[Install]
-WantedBy=multi-user.target
-SYSTEMD
-    systemctl daemon-reload
-    systemctl enable sing-box
-    systemctl restart sing-box
-fi
+setup_service_by_init "$(command -v sing-box || echo /usr/local/bin/sing-box)" || { err "服务启动失败"; exit 1; }
 
 PUB_IP=$(curl -s --max-time 5 https://api.ipify.org 2>/dev/null | tr -d '[:space:]' || true)
 [[ "$PUB_IP" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]] || PUB_IP="YOUR_RELAY_IP"
