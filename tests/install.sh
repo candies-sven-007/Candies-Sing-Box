@@ -38,6 +38,11 @@ test -x "$T/local/bin/candies-sb"
 bash -n "$T/local/bin/candies-sb"
 jq -e '(.inbounds|length)==15 and (.endpoints|length)==1 and
   any(.inbounds[]; .tls.server_name=="example.com")' "$cfg/config.json" >/dev/null
+before=$(sha256sum "$cfg/config.json" "$cfg/.config_cache")
+rm "$T/local/bin/candies-sb"
+bash "$T/install.sh" --panel-only </dev/null >> "$T/log" 2>&1
+test -x "$T/local/bin/candies-sb"
+[[ "$before" == "$(sha256sum "$cfg/config.json" "$cfg/.config_cache")" ]]
 test -s "$cfg/wireguard-client.conf"
 test -s "$cfg/uris.txt"
 if grep -Eiq '(allow)?insecure=1' "$cfg/uris.txt"; then exit 1; fi

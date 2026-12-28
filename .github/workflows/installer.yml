@@ -22,3 +22,7 @@ jobs:
             bash "$suite"
             echo "::endgroup::"
           done
+      - name: Verify pinned Linux release and loopback listeners
+        env:
+          RUN_RELEASE_TEST: "1"
+        run: bash tests/linux-release.sh

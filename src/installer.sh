@@ -9,24 +9,7 @@
 set -euo pipefail
 umask 077
 # include: common
-# 重跑守卫：已有配置时警告凭据重置，输入 yes 才继续（FORCE_REINSTALL=1 跳过）
-guard_reinstall() {
-    if [ -s /etc/sing-box/config.json ] && [ "${FORCE_REINSTALL:-0}" != "1" ]; then
-        warn "检测到已有配置 /etc/sing-box/config.json"
-        warn "重跑安装会重置全部密码/UUID/密钥，现有节点链接将全部作废！"
-        warn "只想加协议请用 candies-sb 面板的「添加新协议」，不要重跑安装器。"
-        local confirm=""
-        if [ "$NONINTERACTIVE" = "1" ]; then
-            err "非交互模式下拒绝覆盖已有配置（确需重装请设 FORCE_REINSTALL=1）"
-            exit 1
-        fi
-        prompt -p "确认重装并作废现有链接？输入 yes 继续: " confirm
-        if [ "$confirm" != "yes" ]; then
-            info "已取消，未做任何修改"
-            exit 0
-        fi
-    fi
-}
+# include: guard
 
 # 装前时间检查：与 HTTPS Date 头对比，偏差大时 Reality/TUIC 握手会失败
 check_system_time() {
@@ -54,10 +37,15 @@ setup_bbr() {
     fi
     [ "$want" = "1" ] || return 0
     mkdir -p /etc/sysctl.d
+    if [[ -e /etc/sysctl.d/99-candies-sb.conf ]]; then
+        warn "已有 BBR 配置，保留原文件"
+        return 0
+    fi
     cat > /etc/sysctl.d/99-candies-sb.conf <<'SYSCTL'
 net.core.default_qdisc=fq
 net.ipv4.tcp_congestion_control=bbr
 SYSCTL
+    sha256sum /etc/sysctl.d/99-candies-sb.conf > "$LIVE/.managed-bbr"
     if sysctl --system >/dev/null 2>&1; then
         info "BBR 调优已生效: $(sysctl -n net.ipv4.tcp_congestion_control 2>/dev/null || echo bbr)"
     else
@@ -70,6 +58,7 @@ setup_logrotate() {
     case "$INIT_SYS" in openrc|sysv|runit) ;; *) return 0 ;; esac
     if command -v logrotate >/dev/null 2>&1 || [ -d /etc/logrotate.d ]; then
         mkdir -p /etc/logrotate.d
+        [[ ! -e /etc/logrotate.d/sing-box ]] || return 0
         cat > /etc/logrotate.d/sing-box <<'LOGROTATE'
 /var/log/sing-box.log /var/log/sing-box.err {
     daily
@@ -80,6 +69,7 @@ setup_logrotate() {
     copytruncate
 }
 LOGROTATE
+        sha256sum /etc/logrotate.d/sing-box > "$LIVE/.managed-logrotate"
         info "日志轮转已配置: /etc/logrotate.d/sing-box（daily，保留 7 份）"
     else
         warn "未检测到 logrotate，日志 /var/log/sing-box.log 不会自动轮转，建议用包管理器安装 logrotate"
@@ -96,10 +86,37 @@ check_root() {
     fi
 }
 
+install_panel() {
+# 创建 sb 管理脚本
+SB_PATH="/usr/local/bin/candies-sb"
+info "正在创建 candies-sb 管理面板: $SB_PATH"
+
+mkdir -p /usr/local/bin
+panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
+trap 'rm -f "$panel_tmp"' EXIT
+cat > "$panel_tmp" <<'SB_SCRIPT'
+# include: panel
+SB_SCRIPT
+bash -n "$panel_tmp"
+chmod 700 "$panel_tmp"
+mv -f "$panel_tmp" "$SB_PATH"
+trap - EXIT
+ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "可直接使用 $SB_PATH"
+info "✅ 管理面板已创建,可输入 candies-sb 打开管理面板"
+}
+
 check_root
 detect_os
 info "检测到系统: $(os_summary)"
 acquire_lock
+if [[ "${1:-}" == --panel-only ]]; then
+    [[ -s "$CONFIG_PATH" ]] || { err "没有现有配置"; exit 1; }
+    for dep in sing-box jq openssl ss; do
+        command -v "$dep" >/dev/null || { err "缺少依赖 $dep"; exit 1; }
+    done
+    install_panel
+    exit 0
+fi
 guard_reinstall
 check_system_time
 
@@ -121,7 +138,9 @@ for dep in jq curl openssl ss sha256sum tar; do
 done
 begin_change
 # Reinstall starts with fresh protocol metadata, preserving managed certificates.
-rm -f "$CONFIG_PATH" "$CACHE_FILE" "$STATE/.node_names" "$STATE/wireguard-client.conf" "$STATE/uris.txt"
+rm -f "$CONFIG_PATH" "$CACHE_FILE" "$STATE/wireguard-client.conf" "$STATE/uris.txt" \
+    "$STATE/.reality_pub" "$STATE/.reality_sid" "$STATE/relay_uri.txt"
+: > "$STATE/.node_names"
 # -----------------------
 # 配置节点名称后缀
 echo "请输入节点名称(留空则默认议名):"
@@ -584,15 +603,15 @@ get_config() {
     fi
 
     if $ENABLE_ANYTLS; then
-    info "=== 配置 AnyTLS Reality ==="
+        info "=== 配置 AnyTLS Reality ==="
         PORT_ANYTLS=$(ask_port "ANYTLS" "${SINGBOX_PORT_ANYTLS:-}")
-    ANYTLS_USER=$(openssl rand -hex 4)
-    ANYTLS_PSK=$(openssl rand -base64 16)
+        ANYTLS_USER=$(openssl rand -hex 4)
+        ANYTLS_PSK=$(openssl rand -base64 16)
 
-    info "AnyTLS Reality 端口: $PORT_ANYTLS"
+        info "AnyTLS Reality 端口: $PORT_ANYTLS"
 
-    LISTEN_ANYTLS=$(ask_listen_addr)
-    info "AnyTLS Reality 密码已自动生成"
+        LISTEN_ANYTLS=$(ask_listen_addr)
+        info "AnyTLS Reality 密码已自动生成"
     fi
 
     if $ENABLE_ANYTLS_TLS; then
@@ -833,20 +852,5 @@ echo ""
 echo "=========================================="
 
 # -----------------------
-# 创建 sb 管理脚本
-SB_PATH="/usr/local/bin/candies-sb"
-info "正在创建 candies-sb 管理面板: $SB_PATH"
-
-mkdir -p /usr/local/bin
-panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
-trap 'rm -f "$panel_tmp"' EXIT
-cat > "$panel_tmp" <<'SB_SCRIPT'
-# include: panel
-SB_SCRIPT
-bash -n "$panel_tmp"
-chmod 700 "$panel_tmp"
-mv -f "$panel_tmp" "$SB_PATH"
-trap - EXIT
-ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "可直接使用 $SB_PATH"
-info "✅ 管理面板已创建,可输入 candies-sb 打开管理面板"
+install_panel
 info "Sing-box 部署完成"

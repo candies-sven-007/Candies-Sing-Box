@@ -129,7 +129,7 @@ backup_menu() {
 }
 
 action_uninstall() {
-    local confirm name
+    local confirm name path marker
     read -r -p "确认卸载并移除托管配置？(y/N): " confirm
     [[ "$confirm" =~ ^[Yy]$ ]] || return 0
     full_backup
@@ -138,7 +138,23 @@ action_uninstall() {
         rm -f "$BIN" "$LIVE/.managed-bin"
     fi
     for name in "${MANAGED[@]}" config.json.bak; do
-        rm -rf -- "$LIVE/$name"
+        case "$name" in
+            certs) rm -f "$LIVE/certs/fullchain.pem" "$LIVE/certs/privkey.pem" ;;
+            .removed) rm -f "$LIVE/.removed/"*-in.json ;;
+            *) rm -f -- "$LIVE/$name" ;;
+        esac
+    done
+    for name in bbr logrotate; do
+        marker="$LIVE/.managed-$name"
+        [[ -f "$marker" ]] || continue
+        case "$name" in
+            bbr) path=/etc/sysctl.d/99-candies-sb.conf ;;
+            logrotate) path=/etc/logrotate.d/sing-box ;;
+        esac
+        if [[ -f "$path" && "$(sha256sum "$path")" == "$(cat "$marker")" ]]; then
+            read -r -p "移除脚本生成的 $path？(y/N): " confirm
+            if [[ "$confirm" =~ ^[Yy]$ ]]; then rm -f "$path" "$marker"; fi
+        fi
     done
     rm -f "$LIVE"/config.json.bak.20* /usr/local/bin/candies-sb /usr/bin/candies-sb
     info "卸载完成，保留系统软件包及备份 $LAST_BACKUP"
