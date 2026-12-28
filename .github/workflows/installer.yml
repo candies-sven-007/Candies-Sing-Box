@@ -1,0 +1,24 @@
+name: Installer checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check generated installer and syntax
+        run: |
+          python3 build.py --check
+          bash -n install.sh
+          shellcheck -S error -s bash install.sh
+      - name: Test installer and management panel in private directories
+        run: |
+          for suite in tests/*.sh test-*.sh; do
+            echo "::group::$suite"
+            bash "$suite"
+            echo "::endgroup::"
+          done

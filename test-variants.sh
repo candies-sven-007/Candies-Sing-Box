@@ -4,8 +4,10 @@
 # Covers: VLESS TLS, VLESS XHTTP, AnyTLS TLS, HY2 salamander obfs, TUIC congestion,
 #         SS cipher choices, tag-based reset, and regression of Reality/AnyTLS reuse.
 set -u
-T=/tmp/sb-test-variants
-rm -rf "$T"
+cd "$(dirname "$0")" || exit 1
+T=$(mktemp -d ./test.XXXXXXXX) || exit 1
+export T
+trap 'rm -rf -- "$T"' EXIT
 mkdir -p "$T/etc/sing-box" "$T/bin"
 
 # ---------- fake sing-box ----------
@@ -15,7 +17,7 @@ if [ "$1" = "check" ]; then
   shift
   f=""
   while [ $# -gt 0 ]; do case "$1" in -c) f="$2"; shift 2;; *) shift;; esac; done
-  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null
+  jq -e . "$f" 2>/dev/null
   exit $?
 fi
 if [ "$1" = "generate" ] && [ "$2" = "reality-keypair" ]; then
@@ -34,10 +36,10 @@ chmod +x "$T/bin/sing-box"
 export PATH="$T/bin:$PATH"
 
 # ---------- extract menu from the NEW install.sh, rewrite paths to sandbox ----------
-START=$(grep -n "<<'SB_SCRIPT'" ~/workspace/candies-sing-box/install.sh | head -n1 | cut -d: -f1)
-END=$(grep -n '^SB_SCRIPT$' ~/workspace/candies-sing-box/install.sh | head -n1 | cut -d: -f1)
-sed -n "$((START+1)),$((END-1))p" ~/workspace/candies-sing-box/install.sh \
-  | sed "s|/etc/sing-box|$T/etc/sing-box|g; s|/root/node_names.txt|$T/node_names.txt|g" \
+START=$(grep -n "<<'SB_SCRIPT'" install.sh | head -n1 | cut -d: -f1)
+END=$(grep -n '^SB_SCRIPT$' install.sh | head -n1 | cut -d: -f1)
+sed -n "$((START+1)),$((END-1))p" install.sh \
+  | sed "s|/etc/sing-box|$T/etc/sing-box|g; s|/root/node_names.txt|$T/node_names.txt|g; s|/run/candies-sb.lock|$T/lock|g; /^acquire_lock\$/i svc_ctl() { :; }; wait_healthy() { :; }; ss() { :; }; get_public_ip() { echo 192.0.2.1; }" \
   > "$T/candies-sb-test"
 bash -n "$T/candies-sb-test" || { echo "FAIL: test menu syntax"; exit 1; }
 echo "-test" > "$T/node_names.txt"
@@ -128,9 +130,6 @@ EOF
 printf 'ORIGINAL_PUBLIC_KEY_BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB=' > "$T/etc/sing-box/.reality_pub"
 printf 'abcdef0123456789' > "$T/etc/sing-box/.reality_sid"
 mkdir -p "$T/etc/sing-box/certs"
-# fake cert so ensure_cert reuses it (no openssl needed in sandbox)
-printf 'FAKECERT' > "$T/etc/sing-box/certs/fullchain.pem"
-printf 'FAKEKEY' > "$T/etc/sing-box/certs/privkey.pem"
 }
 
 CFG="$T/etc/sing-box/config.json"
@@ -177,7 +176,7 @@ echo "=== Test 4: reset VLESS TLS port only (tag-based, Reality untouched) ==="
 # base+tests 1-2 installed: HY2, AnyTLS Reality, VLESS TLS, AnyTLS TLS
 # resets shown: HY2(7), VLESS TLS(8), AnyTLS Reality(9), AnyTLS TLS(10)
 OUT4=$(run_menu 8 51011 0)
-echo "$OUT4" | grep -q "Vless TLS 端口: 51011" && echo "PASS: 4 reset shows new port" && PASS=$((PASS+1)) || { echo "FAIL: 4 reset shows new port"; FAIL=$((FAIL+1)); echo "$OUT4" | tail -10; }
+echo "$OUT4" | grep -q "端口已更新 51001 → 51011" && echo "PASS: 4 reset shows new port" && PASS=$((PASS+1)) || { echo "FAIL: 4 reset shows new port"; FAIL=$((FAIL+1)); echo "$OUT4" | tail -10; }
 jqeq "4 vless-tls port changed" '.inbounds[] | select(.tag=="vless-tls-in") | .listen_port' 51011 "$CFG"
 jqeq "4 anytls-tls port unchanged" '.inbounds[] | select(.tag=="anytls-tls-in") | .listen_port' 51003 "$CFG"
 jqeq "4 anytls reality port unchanged" '.inbounds[] | select(.tag=="anytls-in") | .listen_port' 60000 "$CFG"
@@ -275,3 +274,5 @@ echo ""
 echo "=========================="
 echo "PASS: $PASS  FAIL: $FAIL"
 [ "$FAIL" = 0 ] && echo "ALL TESTS PASSED" || echo "SOME TESTS FAILED"
+
+[ "$FAIL" = 0 ]

@@ -2,8 +2,10 @@
 # Functional test for the new "add protocol" menu feature.
 # Uses a sandbox dir + fake sing-box; never touches /etc/sing-box or the real service.
 set -u
-T=/tmp/sb-test
-rm -rf "$T"
+cd "$(dirname "$0")" || exit 1
+T=$(mktemp -d ./test.XXXXXXXX) || exit 1
+export T
+trap 'rm -rf -- "$T"' EXIT
 mkdir -p "$T/etc/sing-box" "$T/bin"
 
 # ---------- fake sing-box ----------
@@ -13,7 +15,7 @@ if [ "$1" = "check" ]; then
   shift
   f=""
   while [ $# -gt 0 ]; do case "$1" in -c) f="$2"; shift 2;; *) shift;; esac; done
-  python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$f" 2>/dev/null
+  jq -e . "$f" 2>/dev/null
   exit $?
 fi
 if [ "$1" = "generate" ] && [ "$2" = "reality-keypair" ]; then
@@ -32,10 +34,10 @@ chmod +x "$T/bin/sing-box"
 export PATH="$T/bin:$PATH"
 
 # ---------- extract menu from the NEW install.sh, rewrite paths to sandbox ----------
-START=$(grep -n "<<'SB_SCRIPT'" ~/workspace/candies-sing-box/install.sh | head -n1 | cut -d: -f1)
-END=$(grep -n '^SB_SCRIPT$' ~/workspace/candies-sing-box/install.sh | head -n1 | cut -d: -f1)
-sed -n "$((START+1)),$((END-1))p" ~/workspace/candies-sing-box/install.sh \
-  | sed "s|/etc/sing-box|$T/etc/sing-box|g; s|/root/node_names.txt|$T/node_names.txt|g" \
+START=$(grep -n "<<'SB_SCRIPT'" install.sh | head -n1 | cut -d: -f1)
+END=$(grep -n '^SB_SCRIPT$' install.sh | head -n1 | cut -d: -f1)
+sed -n "$((START+1)),$((END-1))p" install.sh \
+  | sed "s|/etc/sing-box|$T/etc/sing-box|g; s|/root/node_names.txt|$T/node_names.txt|g; s|/run/candies-sb.lock|$T/lock|g; /^acquire_lock\$/i svc_ctl() { :; }; wait_healthy() { :; }; ss() { :; }; get_public_ip() { echo 192.0.2.1; }" \
   > "$T/candies-sb-test"
 bash -n "$T/candies-sb-test" || { echo "FAIL: test menu syntax"; exit 1; }
 echo "-test" > "$T/node_names.txt"
@@ -243,3 +245,5 @@ echo ""
 echo "=========================="
 echo "PASS: $PASS  FAIL: $FAIL"
 [ "$FAIL" = 0 ] && echo "ALL TESTS PASSED" || echo "SOME TESTS FAILED"
+
+[ "$FAIL" = 0 ]
