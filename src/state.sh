@@ -4,7 +4,7 @@ BACKUPS=/root/candies-sb-backup
 BIN=/usr/local/bin/sing-box
 TX=""
 MANAGED=(config.json .config_cache .protocols .reality_pub .reality_sid
-    .removed certs uris.txt wireguard-client.conf relay_uri.txt .node_names)
+    .removed certs uris.txt wireguard-client.conf relay_uri.txt .node_names .lang)
 
 use_state() {
     STATE="$1"

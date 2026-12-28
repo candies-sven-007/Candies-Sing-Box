@@ -2,18 +2,20 @@
 set -euo pipefail
 umask 077
 # include: common
+# include: language
 # include: address
-[ "$(id -u)" != "0" ] && err "必须以 root 运行" && exit 1
 # include: guard
 
 install_relay() {
     local data
+    [ "$(id -u)" != "0" ] && err "必须以 root 运行" && exit 1
     data=$(printf '%s' "$1" | base64 -d)
     detect_os
     acquire_lock
     guard_reinstall
     install_deps_by_pkg
     begin_change
+    save_language "$STATE"
     install_singbox_any
     UUID=$(rand_uuid)
     REALITY_KEYS=$(sing-box generate reality-keypair)

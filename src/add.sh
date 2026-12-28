@@ -9,18 +9,18 @@ action_add_protocol() {
     fi
 
     info "=== 添加新协议 ==="
-    echo "1) Shadowsocks (SS)   [ $([ "${ENABLE_SS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-    echo "2) Hysteria2 (HY2)   [ $([ "${ENABLE_HY2:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-    echo "3) TUIC              [ $([ "${ENABLE_TUIC:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-    echo "4) VLESS             [ Reality:$([ "${ENABLE_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) TLS:$([ "${ENABLE_VLESS_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-    echo "5) AnyTLS            [ Reality:$([ "${ENABLE_ANYTLS:-false}" = "true" ] && echo 已安装 || echo 未安装) TLS:$([ "${ENABLE_ANYTLS_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-    echo "6) Trojan            [ TLS:$([ "${ENABLE_TROJAN_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) Reality:$([ "${ENABLE_TROJAN_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  经典 TLS 伪装"
-    echo "7) VMess             [ WS+TLS:$([ "${ENABLE_VMESS_WS:-false}" = "true" ] && echo 已安装 || echo 未安装) Reality:$([ "${ENABLE_VMESS_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  WS 可套 CDN"
-    echo "8) NaiveProxy        [ $([ "${ENABLE_NAIVE:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  HTTP/2 伪装，需域名+真证书"
-    echo "9) ShadowTLS v3      [ $([ "${ENABLE_SHADOWTLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  套 SS 后端握手伪装"
-    echo "10) SOCKS5           [ $([ "${ENABLE_SOCKS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  账号密码"
-    echo "11) HTTP 代理        [ $([ "${ENABLE_HTTP:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  账号密码"
-    echo "12) WireGuard        [ $([ "${ENABLE_WIREGUARD:-false}" = "true" ] && echo 已安装 || echo 未安装) ]  整机组网 VPN"
+    echo "1) Shadowsocks (SS)   [ $([ "${ENABLE_SS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+    echo "2) Hysteria2 (HY2)   [ $([ "${ENABLE_HY2:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+    echo "3) TUIC              [ $([ "${ENABLE_TUIC:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+    echo "4) VLESS             [ Reality:$([ "${ENABLE_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") TLS:$([ "${ENABLE_VLESS_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+    echo "5) AnyTLS            [ Reality:$([ "${ENABLE_ANYTLS:-false}" = "true" ] && echo "已安装" || echo "未安装") TLS:$([ "${ENABLE_ANYTLS_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+    echo "6) Trojan            [ TLS:$([ "${ENABLE_TROJAN_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") Reality:$([ "${ENABLE_TROJAN_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  经典 TLS 伪装"
+    echo "7) VMess             [ WS+TLS:$([ "${ENABLE_VMESS_WS:-false}" = "true" ] && echo "已安装" || echo "未安装") Reality:$([ "${ENABLE_VMESS_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  WS 可套 CDN"
+    echo "8) NaiveProxy        [ $([ "${ENABLE_NAIVE:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  HTTP/2 伪装，需域名+真证书"
+    echo "9) ShadowTLS v3      [ $([ "${ENABLE_SHADOWTLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  套 SS 后端握手伪装"
+    echo "10) SOCKS5           [ $([ "${ENABLE_SOCKS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  账号密码"
+    echo "11) HTTP 代理        [ $([ "${ENABLE_HTTP:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  账号密码"
+    echo "12) WireGuard        [ $([ "${ENABLE_WIREGUARD:-false}" = "true" ] && echo "已安装" || echo "未安装") ]  整机组网 VPN"
     echo ""
     echo "请输入要添加的协议编号(多个用空格分隔,如: 1 3,回车取消):"
     read -r add_input
@@ -41,9 +41,9 @@ action_add_protocol() {
                 ;;
             4)
                 echo "--- VLESS 变体（多个用空格分隔）---"
-                echo "1) Reality + Vision（推荐）  [ $([ "${ENABLE_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "2) TLS（自签证书）          [ $([ "${ENABLE_VLESS_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "请选择（默认 1，回车跳过）:"
+                echo "1) Reality + Vision（推荐）  [ $([ "${ENABLE_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "2) TLS（自签证书）          [ $([ "${ENABLE_VLESS_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "请选择（回车跳过）:"
                 read -r v
                 [ -z "${v:-}" ] && continue
                 for v in $v; do
@@ -56,9 +56,9 @@ action_add_protocol() {
                 ;;
             5)
                 echo "--- AnyTLS 变体（多个用空格分隔）---"
-                echo "1) Reality（推荐）  [ $([ "${ENABLE_ANYTLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "2) TLS（自签证书）  [ $([ "${ENABLE_ANYTLS_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "请选择（默认 1，回车跳过）:"
+                echo "1) Reality（推荐）  [ $([ "${ENABLE_ANYTLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "2) TLS（自签证书）  [ $([ "${ENABLE_ANYTLS_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "请选择（回车跳过）:"
                 read -r v
                 [ -z "${v:-}" ] && continue
                 for v in $v; do
@@ -71,9 +71,9 @@ action_add_protocol() {
                 ;;
             6)
                 echo "--- Trojan 变体（多个用空格分隔）---"
-                echo "1) TLS（自签证书，经典 Trojan）  [ $([ "${ENABLE_TROJAN_TLS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "2) Reality（抗主动探测）          [ $([ "${ENABLE_TROJAN_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "请选择（默认 1，回车跳过）:"
+                echo "1) TLS（自签证书，经典 Trojan）  [ $([ "${ENABLE_TROJAN_TLS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "2) Reality（抗主动探测）          [ $([ "${ENABLE_TROJAN_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "请选择（回车跳过）:"
                 read -r v
                 [ -z "${v:-}" ] && continue
                 for v in $v; do
@@ -86,9 +86,9 @@ action_add_protocol() {
                 ;;
             7)
                 echo "--- VMess 变体（多个用空格分隔）---"
-                echo "1) WS + TLS（可套 CDN）  [ $([ "${ENABLE_VMESS_WS:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "2) Reality（抗主动探测）  [ $([ "${ENABLE_VMESS_REALITY:-false}" = "true" ] && echo 已安装 || echo 未安装) ]"
-                echo "请选择（默认 1，回车跳过）:"
+                echo "1) WS + TLS（可套 CDN）  [ $([ "${ENABLE_VMESS_WS:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "2) Reality（抗主动探测）  [ $([ "${ENABLE_VMESS_REALITY:-false}" = "true" ] && echo "已安装" || echo "未安装") ]"
+                echo "请选择（回车跳过）:"
                 read -r v
                 [ -z "${v:-}" ] && continue
                 for v in $v; do

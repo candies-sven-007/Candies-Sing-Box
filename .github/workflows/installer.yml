@@ -13,14 +13,21 @@ jobs:
       - name: Check generated installer and syntax
         run: |
           python3 build.py --check
-          bash -n install.sh
-          shellcheck -S error -s bash install.sh
+          for script in install.sh install-multilingual.sh update-menu.sh; do
+            bash -n "$script"
+            shellcheck -S error -s bash "$script"
+          done
       - name: Test installer and management panel in private directories
         run: |
           for suite in tests/*.sh test-*.sh; do
             echo "::group::$suite"
             bash "$suite"
             echo "::endgroup::"
+          done
+      - name: Verify every language with the full protocol set
+        run: |
+          for lang in zh_CN zh_TW ja en; do
+            bash tests/install.sh install-multilingual.sh "$lang"
           done
       - name: Verify pinned Linux release and loopback listeners
         env:

@@ -27,6 +27,7 @@ chmod 700 "$T/sing-box"
 export PATH="$T:$PATH"
 [[ "$(binary_version "$T/sing-box")" == 1.14.10 ]]
 bash tests/install.sh
+bash tests/install.sh install-multilingual.sh en
 
 LIVE=$T
 INIT_SYS=sysv

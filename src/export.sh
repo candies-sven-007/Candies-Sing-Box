@@ -46,6 +46,8 @@ action_generate_relay() {
     cat > "$RELAY_SCRIPT" <<'RELAY_EOF'
 # include: relay
 RELAY_EOF
+    printf 'relay_language=%s\n' "$LANG_CODE" >> "$RELAY_SCRIPT"
+    printf 'init_language relay "$@"\n' >> "$RELAY_SCRIPT"
     printf 'install_relay "%s"\n' "$payload" >> "$RELAY_SCRIPT"
     bash -n "$RELAY_SCRIPT"
     chmod 700 "$RELAY_SCRIPT"

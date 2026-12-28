@@ -9,6 +9,8 @@
 set -euo pipefail
 umask 077
 # include: common
+# include: language
+init_language installer "$@"
 # include: guard
 
 # 装前时间检查：与 HTTPS Date 头对比，偏差大时 Reality/TUIC 握手会失败
@@ -86,35 +88,20 @@ check_root() {
     fi
 }
 
-install_panel() {
-# 创建 sb 管理脚本
-SB_PATH="/usr/local/bin/candies-sb"
-info "正在创建 candies-sb 管理面板: $SB_PATH"
-
-mkdir -p /usr/local/bin
-panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
-trap 'rm -f "$panel_tmp"' EXIT
-cat > "$panel_tmp" <<'SB_SCRIPT'
-# include: panel
-SB_SCRIPT
-bash -n "$panel_tmp"
-chmod 700 "$panel_tmp"
-mv -f "$panel_tmp" "$SB_PATH"
-trap - EXIT
-ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "可直接使用 $SB_PATH"
-info "✅ 管理面板已创建,可输入 candies-sb 打开管理面板"
-}
+# include: install_panel
+panel_source=""
 
 check_root
 detect_os
 info "检测到系统: $(os_summary)"
 acquire_lock
-if [[ "${1:-}" == --panel-only ]]; then
+if (( panel_only )); then
     [[ -s "$CONFIG_PATH" ]] || { err "没有现有配置"; exit 1; }
     for dep in sing-box jq openssl ss; do
         command -v "$dep" >/dev/null || { err "缺少依赖 $dep"; exit 1; }
     done
     install_panel
+    if [[ "$language_explicit" == 1 ]]; then save_language "$LIVE"; fi
     exit 0
 fi
 guard_reinstall
@@ -137,13 +124,14 @@ for dep in jq curl openssl ss sha256sum tar; do
     command -v "$dep" >/dev/null || { err "缺少依赖 $dep"; exit 1; }
 done
 begin_change
+save_language "$STATE"
 # Reinstall starts with fresh protocol metadata, preserving managed certificates.
 rm -f "$CONFIG_PATH" "$CACHE_FILE" "$STATE/wireguard-client.conf" "$STATE/uris.txt" \
     "$STATE/.reality_pub" "$STATE/.reality_sid" "$STATE/relay_uri.txt"
 : > "$STATE/.node_names"
 # -----------------------
 # 配置节点名称后缀
-echo "请输入节点名称(留空则默认议名):"
+echo "请输入节点名称(留空则默认协议名):"
 user_name="${NODE_NAME:-}"
 [ -n "$user_name" ] || prompt user_name
 if [[ -n "$user_name" && ! "$user_name" =~ ^[A-Za-z0-9._-]+$ ]]; then

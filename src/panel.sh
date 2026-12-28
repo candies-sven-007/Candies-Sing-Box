@@ -3,6 +3,8 @@ set -euo pipefail
 umask 077
 
 # include: common
+# include: language
+init_language panel "$@"
 NONINTERACTIVE=0
 detect_os
 # include: address
@@ -130,7 +132,7 @@ action_connections() {
         [ -z "$lines" ] && count=0
         echo "$name 端口 $port：连接 $count"
         if [ "$count" -gt 0 ]; then
-            printf "%s\n" "$lines" | awk '{print $5}' | sed 's/:[0-9]*$//; s/^\[//; s/\]$//' | sort | uniq -c | sort -rn | head -10 | sed 's/^/    来源 /'
+            printf "%s\n" "$lines" | awk '{print $5}' | sed 's/:[0-9]*$//; s/^\[//; s/\]$//' | sort | uniq -c | sort -rn | head -10 | sed "s/^/    来源 /"
         fi
     done
     echo ""
@@ -139,11 +141,13 @@ action_connections() {
 }
 
 acquire_lock
+if [[ "$language_explicit" == 1 ]]; then save_language "$LIVE"; fi
+if [[ "$language_only" == 1 ]]; then info "语言已保存"; exit 0; fi
 
 show_menu() {
     read_config 2>/dev/null || true
 
-    cat <<'MENU'
+    cat <<MENU
 
 ==========================
  Candies Sing-box 管理面板 (快捷指令candies-sb)
@@ -220,6 +224,9 @@ MENU
     MENU_MAP[$option]="backup"
     echo "$option) 完整备份、校验、恢复、加密导出"
 
+    option=$((option+1))
+    MENU_MAP[$option]="language"
+    echo "$option) 切换语言 / Language"
     cat <<MENU2
 0) 退出
 ==========================
@@ -232,6 +239,12 @@ while true; do
     read -r -p "请输入选项: " opt || break
     [[ "$opt" =~ ^[0-9]+$ ]] || continue
     if [[ "$opt" == 0 ]]; then break; fi
+    if [[ "${MENU_MAP[$opt]:-}" == language ]]; then
+        choose_language
+        save_language "$LIVE"
+        info "语言已保存"
+        continue
+    fi
     # Do not use "if ( ... )" here: Bash would suppress errexit inside every action.
     set +e
     (
@@ -266,6 +279,9 @@ while true; do
 
     )
     rc=$?
+    if [[ $rc == 0 && "${MENU_MAP[$opt]:-}" == backup ]]; then
+        load_saved_language
+    fi
     set -e
     if [[ "$rc" != 0 ]]; then warn "操作未完成"; fi
     [[ -x /usr/local/bin/candies-sb ]] || break
