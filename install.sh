@@ -422,6 +422,11 @@ prompt() {
 
 valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 
+valid_port_range() {
+    local first=${1%-*} last=${1#*-}
+    valid_port "$first" && valid_port "$last" && (( first <= last )) && [[ "$1" == "$first-$last" ]]
+}
+
 port_available() {
     local p=$1 sockets
     valid_port "$p" || return 1
@@ -1329,6 +1334,11 @@ prompt() {
 }
 
 valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
+
+valid_port_range() {
+    local first=${1%-*} last=${1#*-}
+    valid_port "$first" && valid_port "$last" && (( first <= last )) && [[ "$1" == "$first-$last" ]]
+}
 
 port_available() {
     local p=$1 sockets
@@ -2535,7 +2545,7 @@ action_add_protocol() {
                 read -r down; down="${down:-0}"; [[ "$down" =~ ^[0-9]+$ ]] || down=0
                 echo "HY2 端口跳跃范围（如 20000-30000，UDP 被 QoS 时跳端口；回车不启用）:"
                 read -r mport; mport="$(echo "${mport:-}" | tr -d '[:space:]')"
-                if [ -n "$mport" ] && ! [[ "$mport" =~ ^[0-9]+-[0-9]+$ ]]; then warn "跳跃范围格式无效，不启用"; mport=""; fi
+                if [ -n "$mport" ] && ! valid_port_range "$mport"; then warn "跳跃范围格式无效，不启用"; mport=""; fi
                 listen=$(ask_listen_addr)
                 psk=$(rand_pass)
                 HY2_PORT="$port"; HY2_PSK="$psk"; HY2_UP_MBPS="$up"; HY2_DOWN_MBPS="$down"; HY2_MPORT="$mport"; HY2_LISTEN="$listen"
@@ -3818,6 +3828,11 @@ prompt() {
 
 valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 
+valid_port_range() {
+    local first=${1%-*} last=${1#*-}
+    valid_port "$first" && valid_port "$last" && (( first <= last )) && [[ "$1" == "$first-$last" ]]
+}
+
 port_available() {
     local p=$1 sockets
     valid_port "$p" || return 1
@@ -4749,7 +4764,7 @@ select_hy2_obfs() {
     [[ "$HY2_DOWN_MBPS" =~ ^[0-9]+$ ]] || HY2_DOWN_MBPS=0
     echo "HY2 端口跳跃范围（如 20000-30000，UDP 被 QoS 时客户端在范围内跳端口；回车不启用）:"
     prompt HY2_MPORT; HY2_MPORT="$(echo "${HY2_MPORT:-}" | tr -d '[:space:]')"
-    if [ -n "$HY2_MPORT" ] && ! [[ "$HY2_MPORT" =~ ^[0-9]+-[0-9]+$ ]]; then
+    if [ -n "$HY2_MPORT" ] && ! valid_port_range "$HY2_MPORT"; then
         warn "端口跳跃范围格式无效，已不启用"; HY2_MPORT=""
     fi
     export HY2_OBFS HY2_OBFS_PSK HY2_UP_MBPS HY2_DOWN_MBPS HY2_MPORT

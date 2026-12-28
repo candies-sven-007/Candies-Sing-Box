@@ -9,6 +9,11 @@ prompt() {
 
 valid_port() { [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( 10#$1 <= 65535 )); }
 
+valid_port_range() {
+    local first=${1%-*} last=${1#*-}
+    valid_port "$first" && valid_port "$last" && (( first <= last )) && [[ "$1" == "$first-$last" ]]
+}
+
 port_available() {
     local p=$1 sockets
     valid_port "$p" || return 1

@@ -25,6 +25,10 @@ for address in :: 2001:db8::1 192.0.2.1 ::ffff:127.0.0.1; do valid_ip "$address"
 for address in 400.1.1.1 123 ::a::b 1:2:3; do if valid_ip "$address"; then exit 1; fi; done
 for port in 0 65536 -1 1.5 0x20 0123; do if valid_port "$port"; then exit 1; fi; done
 valid_port 65535
+valid_port_range 10000-20000
+for bad in 8080 0-1 65535-65536 10000-9999; do
+    if valid_port_range "$bad"; then exit 1; fi
+done
 [[ "$(url_encode '/a?x&y=2')" == "%2Fa%3Fx%26y%3D2" ]]
 echo "PASS: Bash syntax, noninteractive file reads, address, URI and port validation"
 

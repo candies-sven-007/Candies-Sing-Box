@@ -173,7 +173,7 @@ action_add_protocol() {
                 read -r down; down="${down:-0}"; [[ "$down" =~ ^[0-9]+$ ]] || down=0
                 echo "HY2 端口跳跃范围（如 20000-30000，UDP 被 QoS 时跳端口；回车不启用）:"
                 read -r mport; mport="$(echo "${mport:-}" | tr -d '[:space:]')"
-                if [ -n "$mport" ] && ! [[ "$mport" =~ ^[0-9]+-[0-9]+$ ]]; then warn "跳跃范围格式无效，不启用"; mport=""; fi
+                if [ -n "$mport" ] && ! valid_port_range "$mport"; then warn "跳跃范围格式无效，不启用"; mport=""; fi
                 listen=$(ask_listen_addr)
                 psk=$(rand_pass)
                 HY2_PORT="$port"; HY2_PSK="$psk"; HY2_UP_MBPS="$up"; HY2_DOWN_MBPS="$down"; HY2_MPORT="$mport"; HY2_LISTEN="$listen"

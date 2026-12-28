@@ -4,9 +4,9 @@ set -euo pipefail
 [[ "${RUN_RELEASE_TEST:-0}" == 1 ]] || exit 0
 cd "$(dirname "$0")/.."
 T=$(mktemp -d "$PWD/test.XXXXXXXX")
-pid=""
+daemon_pid=""
 cleanup() {
-    if [[ -n "$pid" ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+    if [[ -n "$daemon_pid" ]]; then kill "$daemon_pid" 2>/dev/null || true; wait "$daemon_pid" || true; fi
     rm -rf -- "$T"
 }
 trap cleanup EXIT
@@ -30,12 +30,12 @@ bash tests/install.sh
 
 LIVE=$T
 INIT_SYS=sysv
-svc_ctl() { kill -0 "$pid"; }
+svc_ctl() { kill -0 "$daemon_pid"; }
 port=$(shuf -i 25000-55000 -n 1)
 jq -n --argjson port "$port" --arg password "$(openssl rand -base64 16)" \
     '{inbounds:[{type:"shadowsocks",listen:"127.0.0.1",listen_port:$port,method:"aes-128-gcm",password:$password}]}' \
     > "$T/config.json"
 "$T/sing-box" run -c "$T/config.json" > "$T/daemon.log" 2>&1 &
-pid=$!
-wait_healthy || { cat "$T/daemon.log"; exit 1; }
+daemon_pid=$!
+wait_healthy || { cat "$T/daemon.log"; ss -H -tulnp | grep -F ":$port " || true; exit 1; }
 echo 'PASS: pinned Linux binary, loopback TCP and UDP listeners'
