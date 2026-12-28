@@ -2,6 +2,8 @@
 
 # Sing-box Multi-Protocol Deployment Script
 
+For the standalone [install.sh](install.sh), see the [installation and recovery guide (中文)](RE/INSTALLER_CN.md). Existing installations can use `bash install.sh --panel-only` to update the management panel without rotating credentials. The multilingual installer below is maintained separately.
+
 A powerful Sing-box automated deployment tool supporting SS / HY2 / TUIC / VLESS Reality / AnyTLS Reality protocols, with full relay server deployment support.
 
 ---

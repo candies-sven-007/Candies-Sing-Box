@@ -1,5 +1,7 @@
 # Sing-box 多协议一键部署脚本
 
+使用独立版 [install.sh](../install.sh) 请阅读[安装、升级和备份恢复说明](INSTALLER_CN.md)。已安装的服务器可用 `bash install.sh --panel-only` 只更新面板并保留凭据。下方的多语言脚本独立维护。
+
 一个强大的 Sing-box 自动化部署工具，支持 SS / HY2 / TUIC / VLESS Reality / AnyTLS Reality 协议自选部署和线路机 VLESS Reality 中转的完整解决方案。
 
 ---
