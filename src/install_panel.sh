@@ -7,10 +7,10 @@ mkdir -p /usr/local/bin
 panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
 trap 'rm -f "$panel_tmp"' EXIT
 if [[ -n "${panel_source:-}" ]]; then
-    [[ -f "$panel_source" ]] || { err "Missing installer: $panel_source"; exit 1; }
+    [[ -f "$panel_source" ]] || { err "找不到安装脚本: $panel_source"; exit 1; }
     awk '/^cat .*<<.SB_SCRIPT.$/ {inside=1; next} /^SB_SCRIPT$/ && inside {exit} inside' "$panel_source" > "$panel_tmp"
     grep -q '^action_add_protocol()' "$panel_tmp" && grep -q '^show_menu()' "$panel_tmp" ||
-        { err "Invalid panel source"; exit 1; }
+        { err "安装脚本中没有有效的管理面板"; exit 1; }
 else
 cat > "$panel_tmp" <<'SB_SCRIPT'
 # include: panel

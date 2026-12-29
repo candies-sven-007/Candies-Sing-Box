@@ -42,6 +42,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -52,15 +61,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done

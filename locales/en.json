@@ -460,5 +460,7 @@
   "）:": "):",
   "）": ")",
   "管理面板备份失败": "Panel backup failed",
-  "旧面板备份": "Previous panel saved to"
+  "旧面板备份": "Previous panel saved to",
+  "找不到安装脚本:": "Missing installer:",
+  "安装脚本中没有有效的管理面板": "Invalid panel source"
 }

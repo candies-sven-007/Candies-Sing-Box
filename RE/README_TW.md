@@ -1,69 +1,61 @@
-# Sing-box 多協議一鍵部署腳本
+[English](../README.md) · [简体中文](README_CN.md) · [繁體中文](README_TW.md) · [日本語](README_JP.md)
 
-一個強大的 Sing-box 自動化部署工具，支援 SS / HY2 / TUIC / VLESS Reality / AnyTLS Reality 協議自選部署和線路機 VLESS Reality 中轉的完整解決方案。
+# Candies Sing-box 多協定部署與管理
 
----
+兩個安裝入口共用同一套原始碼，支援 16 種協定及變體。安裝程式、管理面板與中繼伺服器腳本均支援簡體中文、繁體中文、日本語及 English。核心預設版本為 1.14.10。
 
-## ✨ 主要特性
+## 既有伺服器
 
-### 🎯 部署機功能
-
-- ✅ **一鍵安裝** - 自動部署 Sing-box 最新服務端
-- ✅ **自動生成** - 自動生成金鑰和設定檔，Reality 自選或預設 SNI
-- ✅ **多系統支援** - 支援 Alpine、Debian、Ubuntu、CentOS、RHEL、Fedora 等作業系統
-- ✅ **開機自啟** - 自動設定 Systemd / OpenRC 開機自啟，崩潰自動重啟服務端
-- ✅ **連線 IP** - 自動取得公網 IP 或手動輸入連線 IP/DDNS 網域名稱，並生成客戶端連結
-- ✅ **管理工具** - 輸入 `candies-sb` 指令進入管理介面查看節點連結、重置連接埠、服務端控制等功能
-
-### 🔁 線路機功能
-
-- ✅ **一鍵生成** - 從落地機直接生成線路機安裝腳本
-- ✅ **Reality 入站** - 自動部署 VLESS Reality 入站
-- ✅ **靈活連接埠** - 支援自動尋找空閒連接埠或手動指定
-- ✅ **流量轉發** - 自動轉發流量至落地機 SS 節點
-- ✅ **完整連結** - 生成可用的 VLESS Reality 客戶端連結
-
----
-
-## ✅ 一鍵部署指令
+以 root 執行以下指令，僅更新面板，保留連接埠、密碼、UUID、金鑰及執行中的服務。舊面板會備份到 `/usr/local/bin/`。重新安裝會重設認證資訊並使原有連結失效。
 
 ```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/candies-sven-007/Candies-Sing-Box/refs/heads/main/install-multilingual.sh)
+curl -fsSL --retry 3 -o /root/update-menu.sh https://raw.githubusercontent.com/candies-sven-007/Candies-Sing-Box/refs/heads/main/update-menu.sh &&
+bash /root/update-menu.sh
 ```
 
----
+執行 `candies-sb` 開啟面板。可從選單底部切換語言，或執行 `candies-sb --lang zh_TW` 儲存繁體中文設定後重新開啟面板。舊版語言設定會自動保留。
 
-## 🔧 管理面板
+## 全新安裝
 
-安裝完成後執行：
+需要 Bash 4.2 以上版本及 root 權限。先選擇語言，再輸入協定編號，多個編號以空白分隔。
 
 ```bash
-candies-sb
+curl -fsSL --retry 3 -o /root/install-multilingual.sh https://raw.githubusercontent.com/candies-sven-007/Candies-Sing-Box/refs/heads/main/install-multilingual.sh &&
+bash /root/install-multilingual.sh
 ```
 
-支援功能：
-- 查看節點連結
-- 編輯設定檔
-- 按協議重置連接埠
-- 啟動 / 停止 / 重啟服務
-- 更新 Sing-box
-- 生成線路機腳本
-- 解除安裝
+- `install.sh` 會略過語言選單。兩個入口均支援 `--lang zh_CN`、`--lang zh_TW`、`--lang ja`、`--lang en` 及 `--panel-only`。
+- 自動安裝請設定 `NONINTERACTIVE=1`、`CANDIES_LANG=zh_TW` 與 `PROTOCOLS`。協定代碼見下表。伺服器無需安裝 Python。
+- 安裝前核對檔案的 SHA-256 與版本，套用前檢查設定，重新啟動後驗證服務與監聽連接埠。
+- 用戶端連結儲存於 `/etc/sing-box/uris.txt`，可在面板檢視。使用自簽憑證時，請在用戶端信任該憑證或固定指紋。
+
+## 協定與變體
+
+| 協定 | `PROTOCOLS` |
+|---|---|
+| Shadowsocks | `ss` |
+| Hysteria2 | `hy2` |
+| TUIC | `tuic` |
+| VLESS | `vless-reality` · `vless-tls` |
+| AnyTLS | `anytls-reality` · `anytls-tls` |
+| Trojan | `trojan-tls` · `trojan-reality` |
+| VMess | `vmess-ws` · `vmess-reality` |
+| NaiveProxy | `naive` |
+| ShadowTLS v3 | `shadowtls` |
+| SOCKS5 | `socks` |
+| HTTP | `http` |
+| WireGuard | `wireguard` |
+
+## 管理與還原
+
+執行 `candies-sb` 可新增、移除、還原或切換協定，變更連接埠和設定，管理服務、檢視連線、更新核心或產生中繼伺服器腳本。腳本含有認證資訊，請安全傳輸並在使用後刪除。
+
+完整備份位於 `/root/candies-sb-backup/`，內含私鑰。還原前請先驗證。加密匯出需要 GnuPG，設定所引用的外部檔案須另外備份。
+
+## 開發
+
+修改 `src/` 和 `locales/` 後，執行 `python3 build.py` 及 `python3 build.py --check`，一併提交三個產生的腳本。
 
 ---
-
-## 📋 支援協議
-
-| 協議 | 傳輸層 | TLS |
-|------|--------|-----|
-| Shadowsocks 2022 | TCP/UDP | — |
-| Hysteria2 | QUIC | 自簽憑證 |
-| TUIC | QUIC | 自簽憑證 |
-| VLESS Reality | TCP | Reality |
-| AnyTLS Reality | TCP | Reality |
-
----
-
-## 📄 開源授權
 
 MIT

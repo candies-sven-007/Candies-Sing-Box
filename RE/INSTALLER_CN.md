@@ -1,10 +1,21 @@
-# install.sh 安装、升级和恢复
+# 安装、升级和恢复
 
-本文适用于根目录的 `install.sh`。多语言入口 `install-multilingual.sh` 单独维护，选项和行为可能不同。
+`install.sh` 和 `install-multilingual.sh` 使用相同的安装、管理和恢复逻辑。后者会在交互安装时先显示语言菜单。两个入口均可通过 `--lang zh_CN`、`--lang zh_TW`、`--lang ja` 或 `--lang en` 直接指定语言。无人值守安装也可设置 `CANDIES_LANG=en`。
+
+面板从 `/etc/sing-box/.lang` 读取语言，兼容旧版的 `LANG_CODE=ja` 等设置。可在面板底部切换语言，也可运行 `candies-sb --lang ja` 保存后退出，再运行 `candies-sb` 进入日语面板。生成的线路机脚本继承面板语言，运行时可用 `--lang` 覆盖。
 
 ## 已有服务器只更新管理面板
 
-在 root 终端下载脚本后执行以下命令。当前机器需要已有非空的 `/etc/sing-box/config.json`，并安装 sing-box、jq、openssl 和 ss。
+当前机器需要已有非空的 `/etc/sing-box/config.json`，并安装 sing-box、jq、openssl 和 ss。在 root 终端使用独立更新脚本即可。
+
+```bash
+curl -fsSL --retry 3 -o /root/update-menu.sh https://raw.githubusercontent.com/candies-sven-007/Candies-Sing-Box/refs/heads/main/update-menu.sh &&
+bash /root/update-menu.sh
+```
+
+更新前会检查新面板的 Bash 语法，并将已有面板备份为 `/usr/local/bin/candies-sb.bak.*`。若要从可信的本地安装包提取面板，可在两个文件所在目录运行 `bash update-menu.sh ./install-multilingual.sh`。
+
+也可以用任一安装入口的 `--panel-only` 选项完成同样的操作。
 
 ```bash
 curl -fsSL --retry 3 -o /root/candies-install.sh https://raw.githubusercontent.com/candies-sven-007/Candies-Sing-Box/main/install.sh &&
@@ -40,13 +51,17 @@ NONINTERACTIVE=1 PROTOCOLS="ss hy2" CUSTOM_IP=server.example.org \
 
 ## 贡献代码
 
-修改 `src/` 模块后执行以下检查，将生成的 `install.sh` 和源码一起提交。构建需要 Python 3，部署不依赖 Python。
+修改 `src/` 模块或 `locales/` 翻译后执行以下检查，将三个生成脚本和源码一起提交。构建需要 Python 3，部署不依赖 Python。
 
 ```bash
 python3 build.py
 python3 build.py --check
-bash -n install.sh
-shellcheck -S error -s bash install.sh
+for script in install.sh install-multilingual.sh update-menu.sh; do
+  bash -n "$script" && shellcheck -S error -s bash "$script" || exit 1
+done
+for lang in zh_CN zh_TW ja en; do
+  bash tests/install.sh install-multilingual.sh "$lang" || exit 1
+done
 for suite in tests/*.sh test-*.sh; do bash "$suite" || exit 1; done
 ```
 

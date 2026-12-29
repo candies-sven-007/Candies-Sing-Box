@@ -886,6 +886,8 @@ set_language() {
             '请使用: sudo bash -c'
             '或切换到 root 用户'
             '正在创建 candies-sb 管理面板:'
+            '找不到安装脚本:'
+            '安装脚本中没有有效的管理面板'
             '管理面板备份失败'
             '旧面板备份'
             '可直接使用'
@@ -1136,6 +1138,8 @@ set_language() {
             '請使用: sudo bash -c'
             '或切換到 root 使用者'
             '正在建立 candies-sb 管理面板:'
+            '找不到安裝指令碼:'
+            '安裝指令碼中沒有有效的管理面板'
             '管理面板備份失敗'
             '舊面板備份'
             '可直接使用'
@@ -1386,6 +1390,8 @@ set_language() {
             '次のコマンドを使用: sudo bash -c'
             'または root に切り替えてください'
             'candies-sb 管理パネルをインストール中:'
+            'インストーラーが見つかりません:'
+            'インストーラーに有効な管理パネルがありません'
             '管理パネルのバックアップに失敗しました'
             '旧管理パネルの保存先'
             '直接実行:'
@@ -1636,6 +1642,8 @@ set_language() {
             'Run: sudo bash -c'
             'or switch to root'
             'Installing the candies-sb panel:'
+            'Missing installer:'
+            'Invalid panel source'
             'Panel backup failed'
             'Previous panel saved to'
             'Run directly:'
@@ -1859,6 +1867,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -1869,15 +1886,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -1994,10 +2011,10 @@ mkdir -p /usr/local/bin
 panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
 trap 'rm -f "$panel_tmp"' EXIT
 if [[ -n "${panel_source:-}" ]]; then
-    [[ -f "$panel_source" ]] || { err "Missing installer: $panel_source"; exit 1; }
+    [[ -f "$panel_source" ]] || { err "${SB_TEXT[61]} $panel_source"; exit 1; }
     awk '/^cat .*<<.SB_SCRIPT.$/ {inside=1; next} /^SB_SCRIPT$/ && inside {exit} inside' "$panel_source" > "$panel_tmp"
     grep -q '^action_add_protocol()' "$panel_tmp" && grep -q '^show_menu()' "$panel_tmp" ||
-        { err "Invalid panel source"; exit 1; }
+        { err "${SB_TEXT[62]}"; exit 1; }
 else
 cat > "$panel_tmp" <<'SB_SCRIPT'
 #!/usr/bin/env bash
@@ -4011,6 +4028,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -4021,15 +4047,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -6781,6 +6807,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -6791,15 +6826,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -7069,26 +7104,26 @@ fi
 bash -n "$panel_tmp"
 if [[ -f "$SB_PATH" ]]; then
     old_panel=$(mktemp "$SB_PATH.bak.XXXXXXXX")
-    cp "$SB_PATH" "$old_panel" || { err "${SB_TEXT[61]}"; exit 1; }
+    cp "$SB_PATH" "$old_panel" || { err "${SB_TEXT[63]}"; exit 1; }
     chmod 700 "$old_panel"
-    info "${SB_TEXT[62]} $old_panel"
+    info "${SB_TEXT[64]} $old_panel"
 fi
 chmod 700 "$panel_tmp"
 mv -f "$panel_tmp" "$SB_PATH"
 trap - EXIT
-ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "${SB_TEXT[63]} $SB_PATH"
-info "${SB_TEXT[64]}"
+ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "${SB_TEXT[65]} $SB_PATH"
+info "${SB_TEXT[66]}"
 }
 panel_source=""
 
 check_root
 detect_os
-info "${SB_TEXT[65]} $(os_summary)"
+info "${SB_TEXT[67]} $(os_summary)"
 acquire_lock
 if (( panel_only )); then
-    [[ -s "$CONFIG_PATH" ]] || { err "${SB_TEXT[66]}"; exit 1; }
+    [[ -s "$CONFIG_PATH" ]] || { err "${SB_TEXT[68]}"; exit 1; }
     for dep in sing-box jq openssl ss; do
-        command -v "$dep" >/dev/null || { err "${SB_TEXT[67]} $dep"; exit 1; }
+        command -v "$dep" >/dev/null || { err "${SB_TEXT[69]} $dep"; exit 1; }
     done
     install_panel
     if [[ "$language_explicit" == 1 ]]; then save_language "$LIVE"; fi
@@ -7100,18 +7135,18 @@ check_system_time
 # -----------------------
 # 安装依赖
 install_deps() {
-    info "${SB_TEXT[68]} $PKG_MGR${SB_TEXT[69]}..."
+    info "${SB_TEXT[70]} $PKG_MGR${SB_TEXT[71]}..."
     if ! install_deps_by_pkg; then
-        err "${SB_TEXT[70]}"
+        err "${SB_TEXT[72]}"
         exit 1
     fi
-    info "${SB_TEXT[71]}"
+    info "${SB_TEXT[73]}"
 }
 
 install_deps
 
 for dep in jq curl openssl ss sha256sum tar; do
-    command -v "$dep" >/dev/null || { err "${SB_TEXT[67]} $dep"; exit 1; }
+    command -v "$dep" >/dev/null || { err "${SB_TEXT[69]} $dep"; exit 1; }
 done
 begin_change
 save_language "$STATE"
@@ -7121,11 +7156,11 @@ rm -f "$CONFIG_PATH" "$CACHE_FILE" "$STATE/wireguard-client.conf" "$STATE/uris.t
 : > "$STATE/.node_names"
 # -----------------------
 # 配置节点名称后缀
-echo "${SB_TEXT[72]}"
+echo "${SB_TEXT[74]}"
 user_name="${NODE_NAME:-}"
 [ -n "$user_name" ] || prompt user_name
 if [[ -n "$user_name" && ! "$user_name" =~ ^[A-Za-z0-9._-]+$ ]]; then
-    err "${SB_TEXT[73]}"
+    err "${SB_TEXT[75]}"
     exit 1
 fi
 if [[ -n "$user_name" ]]; then
@@ -7150,7 +7185,7 @@ select_protocols() {
     local protocol_input=""
     if [ -n "${PROTOCOLS:-}" ]; then
         # 非交互/环境变量指定：PROTOCOLS="ss hy2 tuic vless-reality vless-tls anytls-reality anytls-tls trojan-tls trojan-reality vmess-ws vmess-reality naive shadowtls socks http wireguard"
-        info "${SB_TEXT[74]} $PROTOCOLS"
+        info "${SB_TEXT[76]} $PROTOCOLS"
         local tok
         for tok in $PROTOCOLS; do
             case "$tok" in
@@ -7170,25 +7205,25 @@ select_protocols() {
                 socks) ENABLE_SOCKS=true ;;
                 http) ENABLE_HTTP=true ;;
                 wireguard) ENABLE_WIREGUARD=true ;;
-                *) warn "${SB_TEXT[75]} $tok" ;;
+                *) warn "${SB_TEXT[77]} $tok" ;;
             esac
         done
     else
-        info "${SB_TEXT[76]}"
-        echo "1) ${SB_TEXT[77]}"
-        echo "2) ${SB_TEXT[78]}"
-        echo "3) ${SB_TEXT[79]}"
-        echo "4) ${SB_TEXT[80]}"
-        echo "5) ${SB_TEXT[81]}"
-        echo "6) ${SB_TEXT[82]}"
-        echo "7) ${SB_TEXT[83]}"
-        echo "8) ${SB_TEXT[84]}"
-        echo "9) ${SB_TEXT[85]}"
-        echo "10) ${SB_TEXT[86]}"
-        echo "11) ${SB_TEXT[87]}"
-        echo "12) ${SB_TEXT[88]}"
+        info "${SB_TEXT[78]}"
+        echo "1) ${SB_TEXT[79]}"
+        echo "2) ${SB_TEXT[80]}"
+        echo "3) ${SB_TEXT[81]}"
+        echo "4) ${SB_TEXT[82]}"
+        echo "5) ${SB_TEXT[83]}"
+        echo "6) ${SB_TEXT[84]}"
+        echo "7) ${SB_TEXT[85]}"
+        echo "8) ${SB_TEXT[86]}"
+        echo "9) ${SB_TEXT[87]}"
+        echo "10) ${SB_TEXT[88]}"
+        echo "11) ${SB_TEXT[89]}"
+        echo "12) ${SB_TEXT[90]}"
         echo ""
-        echo "${SB_TEXT[89]}"
+        echo "${SB_TEXT[91]}"
         prompt protocol_input
         local num v
         for num in $protocol_input; do
@@ -7197,51 +7232,51 @@ select_protocols() {
                 2) ENABLE_HY2=true ;;
                 3) ENABLE_TUIC=true ;;
                 4)
-                    echo "${SB_TEXT[90]}"
-                    echo "1) ${SB_TEXT[91]}"
-                    echo "2) ${SB_TEXT[92]}"
-                    echo "${SB_TEXT[93]}"
+                    echo "${SB_TEXT[92]}"
+                    echo "1) ${SB_TEXT[93]}"
+                    echo "2) ${SB_TEXT[94]}"
+                    echo "${SB_TEXT[95]}"
                     prompt v; v="${v:-1}"
                     for v in $v; do case "$v" in
                         1) ENABLE_REALITY=true ;;
                         2) ENABLE_VLESS_TLS=true ;;
-                        *) warn "${SB_TEXT[94]} $v" ;;
+                        *) warn "${SB_TEXT[96]} $v" ;;
                     esac; done
                     ;;
                 5)
+                    echo "${SB_TEXT[97]}"
+                    echo "1) ${SB_TEXT[98]}"
+                    echo "2) ${SB_TEXT[99]}"
                     echo "${SB_TEXT[95]}"
-                    echo "1) ${SB_TEXT[96]}"
-                    echo "2) ${SB_TEXT[97]}"
-                    echo "${SB_TEXT[93]}"
                     prompt v; v="${v:-1}"
                     for v in $v; do case "$v" in
                         1) ENABLE_ANYTLS=true ;;
                         2) ENABLE_ANYTLS_TLS=true ;;
-                        *) warn "${SB_TEXT[94]} $v" ;;
+                        *) warn "${SB_TEXT[96]} $v" ;;
                     esac; done
                     ;;
                 6)
-                    echo "${SB_TEXT[98]}"
-                    echo "1) ${SB_TEXT[99]}"
-                    echo "2) ${SB_TEXT[100]}"
-                    echo "${SB_TEXT[93]}"
+                    echo "${SB_TEXT[100]}"
+                    echo "1) ${SB_TEXT[101]}"
+                    echo "2) ${SB_TEXT[102]}"
+                    echo "${SB_TEXT[95]}"
                     prompt v; v="${v:-1}"
                     for v in $v; do case "$v" in
                         1) ENABLE_TROJAN_TLS=true ;;
                         2) ENABLE_TROJAN_REALITY=true ;;
-                        *) warn "${SB_TEXT[94]} $v" ;;
+                        *) warn "${SB_TEXT[96]} $v" ;;
                     esac; done
                     ;;
                 7)
-                    echo "${SB_TEXT[101]}"
-                    echo "1) ${SB_TEXT[102]}"
-                    echo "2) ${SB_TEXT[100]}"
-                    echo "${SB_TEXT[93]}"
+                    echo "${SB_TEXT[103]}"
+                    echo "1) ${SB_TEXT[104]}"
+                    echo "2) ${SB_TEXT[102]}"
+                    echo "${SB_TEXT[95]}"
                     prompt v; v="${v:-1}"
                     for v in $v; do case "$v" in
                         1) ENABLE_VMESS_WS=true ;;
                         2) ENABLE_VMESS_REALITY=true ;;
-                        *) warn "${SB_TEXT[94]} $v" ;;
+                        *) warn "${SB_TEXT[96]} $v" ;;
                     esac; done
                     ;;
                 8) ENABLE_NAIVE=true ;;
@@ -7249,14 +7284,14 @@ select_protocols() {
                 10) ENABLE_SOCKS=true ;;
                 11) ENABLE_HTTP=true ;;
                 12) ENABLE_WIREGUARD=true ;;
-                *) warn "${SB_TEXT[94]} $num" ;;
+                *) warn "${SB_TEXT[96]} $num" ;;
             esac
         done
     fi
 
     # ShadowTLS 需要 SS 后端：没选 SS 时自动一并添加
     if $ENABLE_SHADOWTLS && ! $ENABLE_SS; then
-        warn "${SB_TEXT[103]}"
+        warn "${SB_TEXT[105]}"
         ENABLE_SS=true
     fi
 
@@ -7264,7 +7299,7 @@ select_protocols() {
        && ! $ENABLE_ANYTLS && ! $ENABLE_ANYTLS_TLS && ! $ENABLE_TROJAN_TLS && ! $ENABLE_TROJAN_REALITY \
        && ! $ENABLE_VMESS_WS && ! $ENABLE_VMESS_REALITY && ! $ENABLE_NAIVE && ! $ENABLE_SHADOWTLS \
        && ! $ENABLE_SOCKS && ! $ENABLE_HTTP && ! $ENABLE_WIREGUARD; then
-        err "${SB_TEXT[104]}"
+        err "${SB_TEXT[106]}"
         exit 1
     fi
 
@@ -7288,7 +7323,7 @@ ENABLE_HTTP=$ENABLE_HTTP
 ENABLE_WIREGUARD=$ENABLE_WIREGUARD
 EOF
 
-    info "${SB_TEXT[105]}"
+    info "${SB_TEXT[107]}"
     $ENABLE_SS && echo "  - Shadowsocks"
     $ENABLE_HY2 && echo "  - Hysteria2"
     $ENABLE_TUIC && echo "  - TUIC"
@@ -7303,7 +7338,7 @@ EOF
     $ENABLE_NAIVE && echo "  - NaiveProxy"
     $ENABLE_SHADOWTLS && echo "  - ShadowTLS v3"
     $ENABLE_SOCKS && echo "  - SOCKS5"
-    $ENABLE_HTTP && echo "  ${SB_TEXT[106]}"
+    $ENABLE_HTTP && echo "  ${SB_TEXT[108]}"
     $ENABLE_WIREGUARD && echo "  - WireGuard"
 
     export ENABLE_SS ENABLE_HY2 ENABLE_TUIC ENABLE_REALITY ENABLE_ANYTLS \
@@ -7325,14 +7360,14 @@ select_ss_method() {
         return 0
     fi
 
-    info "${SB_TEXT[107]}"
-    echo "1) ${SB_TEXT[108]}"
+    info "${SB_TEXT[109]}"
+    echo "1) ${SB_TEXT[110]}"
     echo "2) 2022-blake3-aes-256-gcm"
     echo "3) aes-128-gcm"
     echo "4) aes-256-gcm"
     echo "5) chacha20-ietf-poly1305"
     echo ""
-    echo "${SB_TEXT[109]}"
+    echo "${SB_TEXT[111]}"
     prompt ss_method_choice
 
     case "${ss_method_choice:-1}" in
@@ -7342,12 +7377,12 @@ select_ss_method() {
         4) SS_METHOD="aes-256-gcm" ;;
         5) SS_METHOD="chacha20-ietf-poly1305" ;;
         *)
-            warn "${SB_TEXT[110]}"
+            warn "${SB_TEXT[112]}"
             SS_METHOD="2022-blake3-aes-128-gcm"
             ;;
     esac
 
-    info "${SB_TEXT[111]} $SS_METHOD"
+    info "${SB_TEXT[113]} $SS_METHOD"
     SS_PLUGIN="none"  # sing-box SS 入站不支持 SIP003 plugin 字段，obfs 选项已移除
     export SS_METHOD SS_PLUGIN
 }
@@ -7361,30 +7396,30 @@ select_hy2_obfs() {
     if ! $ENABLE_HY2; then
         return 0
     fi
-    info "${SB_TEXT[112]}"
-    echo "1) ${SB_TEXT[113]}"
-    echo "2) ${SB_TEXT[114]}"
+    info "${SB_TEXT[114]}"
+    echo "1) ${SB_TEXT[115]}"
+    echo "2) ${SB_TEXT[116]}"
     echo ""
-    echo "${SB_TEXT[109]}"
+    echo "${SB_TEXT[111]}"
     prompt hy2_obfs_choice
     case "${hy2_obfs_choice:-1}" in
         2)
             HY2_OBFS="salamander"
             HY2_OBFS_PSK=$(rand_pass)
-            info "${SB_TEXT[115]}"
+            info "${SB_TEXT[117]}"
             ;;
         *) HY2_OBFS="none" ;;
     esac
-    echo "${SB_TEXT[116]}"
+    echo "${SB_TEXT[118]}"
     prompt HY2_UP_MBPS; HY2_UP_MBPS="${HY2_UP_MBPS:-0}"
-    echo "${SB_TEXT[117]}"
+    echo "${SB_TEXT[119]}"
     prompt HY2_DOWN_MBPS; HY2_DOWN_MBPS="${HY2_DOWN_MBPS:-0}"
     [[ "$HY2_UP_MBPS" =~ ^[0-9]+$ ]] || HY2_UP_MBPS=0
     [[ "$HY2_DOWN_MBPS" =~ ^[0-9]+$ ]] || HY2_DOWN_MBPS=0
-    echo "${SB_TEXT[118]}"
+    echo "${SB_TEXT[120]}"
     prompt HY2_MPORT; HY2_MPORT="$(echo "${HY2_MPORT:-}" | tr -d '[:space:]')"
     if [ -n "$HY2_MPORT" ] && ! valid_port_range "$HY2_MPORT"; then
-        warn "${SB_TEXT[119]}"; HY2_MPORT=""
+        warn "${SB_TEXT[121]}"; HY2_MPORT=""
     fi
     export HY2_OBFS HY2_OBFS_PSK HY2_UP_MBPS HY2_DOWN_MBPS HY2_MPORT
 }
@@ -7398,27 +7433,27 @@ select_tuic_cc() {
     if ! $ENABLE_TUIC; then
         return 0
     fi
-    info "${SB_TEXT[120]}"
-    echo "1) ${SB_TEXT[121]}"
+    info "${SB_TEXT[122]}"
+    echo "1) ${SB_TEXT[123]}"
     echo "2) cubic"
     echo "3) new_reno"
     echo ""
-    echo "${SB_TEXT[109]}"
+    echo "${SB_TEXT[111]}"
     prompt tuic_cc_choice
     case "${tuic_cc_choice:-1}" in
         1) TUIC_CC="bbr" ;;
         2) TUIC_CC="cubic" ;;
         3) TUIC_CC="new_reno" ;;
         *)
-            warn "${SB_TEXT[122]}"
+            warn "${SB_TEXT[124]}"
             TUIC_CC="bbr"
             ;;
     esac
-    info "${SB_TEXT[123]} $TUIC_CC"
-    echo "${SB_TEXT[124]}"
+    info "${SB_TEXT[125]} $TUIC_CC"
+    echo "${SB_TEXT[126]}"
     prompt tuic_0rtt_choice
     TUIC_ZERO_RTT=false; [ "${tuic_0rtt_choice:-1}" = "2" ] && TUIC_ZERO_RTT=true
-    echo "${SB_TEXT[125]}"
+    echo "${SB_TEXT[127]}"
     prompt TUIC_HEARTBEAT; TUIC_HEARTBEAT="${TUIC_HEARTBEAT:-10}"
     [[ "$TUIC_HEARTBEAT" =~ ^[0-9]+$ ]] || TUIC_HEARTBEAT=10
     export TUIC_CC TUIC_ZERO_RTT TUIC_HEARTBEAT
@@ -7429,16 +7464,16 @@ select_tuic_cc
 # VLESS flow / 传输子菜单
 VLESS_FLOW="xtls-rprx-vision"; VLESS_TRANSPORT="tcp"; VLESS_WS_PATH="/vless"; VLESS_GRPC_SERVICE="GunService"
 if $ENABLE_REALITY || $ENABLE_VLESS_TLS; then
-    info "${SB_TEXT[126]}"
-    echo "${SB_TEXT[127]}"
+    info "${SB_TEXT[128]}"
+    echo "${SB_TEXT[129]}"
     prompt _c; [ "${_c:-1}" = "2" ] && VLESS_FLOW=""
-    echo "${SB_TEXT[128]}"
+    echo "${SB_TEXT[130]}"
     prompt _c
     case "${_c:-1}" in
         2) VLESS_TRANSPORT="ws"; VLESS_FLOW=""
-           echo "${SB_TEXT[129]}"; prompt _p; VLESS_WS_PATH="${_p:-/vless}" ;;
+           echo "${SB_TEXT[131]}"; prompt _p; VLESS_WS_PATH="${_p:-/vless}" ;;
         3) VLESS_TRANSPORT="grpc"; VLESS_FLOW=""
-           echo "${SB_TEXT[130]}"; prompt _p; VLESS_GRPC_SERVICE="${_p:-GunService}" ;;
+           echo "${SB_TEXT[132]}"; prompt _p; VLESS_GRPC_SERVICE="${_p:-GunService}" ;;
         *) VLESS_TRANSPORT="tcp" ;;
     esac
 fi
@@ -7446,44 +7481,44 @@ fi
 # AnyTLS padding 子菜单
 ANYTLS_PADDING="off"
 if $ENABLE_ANYTLS || $ENABLE_ANYTLS_TLS; then
-    info "${SB_TEXT[131]}"
-    echo "${SB_TEXT[132]}"
+    info "${SB_TEXT[133]}"
+    echo "${SB_TEXT[134]}"
     prompt _c; [ "${_c:-1}" = "2" ] && ANYTLS_PADDING="on"
 fi
 
 # VMess WS 路径
 VMESS_WS_PATH="${VMESS_WS_PATH:-/vmess}"
 if $ENABLE_VMESS_WS; then
-    echo "${SB_TEXT[133]}"
+    echo "${SB_TEXT[135]}"
     prompt _p; VMESS_WS_PATH="${_p:-$VMESS_WS_PATH}"
 fi
 
 # NaiveProxy：需域名+真证书
 NAIVE_DOMAIN="${NAIVE_DOMAIN:-}"; NAIVE_CERT=""; NAIVE_KEY=""; NAIVE_ACME_EMAIL="${NAIVE_ACME_EMAIL:-}"
 if $ENABLE_NAIVE; then
-    info "${SB_TEXT[134]}"
-    warn "${SB_TEXT[135]}"
+    info "${SB_TEXT[136]}"
+    warn "${SB_TEXT[137]}"
     if [ -z "$NAIVE_DOMAIN" ]; then
-        echo "${SB_TEXT[136]}"
+        echo "${SB_TEXT[138]}"
         prompt NAIVE_DOMAIN; NAIVE_DOMAIN="$(echo "${NAIVE_DOMAIN:-}" | tr -d '[:space:]')"
     fi
     if [ -z "$NAIVE_DOMAIN" ]; then
-        warn "${SB_TEXT[137]}"
+        warn "${SB_TEXT[139]}"
         ENABLE_NAIVE=false
     elif ! valid_domain "$NAIVE_DOMAIN"; then
-        warn "${SB_TEXT[138]}"; ENABLE_NAIVE=false; NAIVE_DOMAIN=""
+        warn "${SB_TEXT[140]}"; ENABLE_NAIVE=false; NAIVE_DOMAIN=""
     else
-        echo "${SB_TEXT[139]}"
+        echo "${SB_TEXT[141]}"
         prompt _c
         if [ "${_c:-1}" = "2" ]; then
-            echo "${SB_TEXT[140]}"; prompt NAIVE_CERT
-            echo "${SB_TEXT[141]}"; prompt NAIVE_KEY
+            echo "${SB_TEXT[142]}"; prompt NAIVE_CERT
+            echo "${SB_TEXT[143]}"; prompt NAIVE_KEY
             if ! verify_cert "$NAIVE_CERT" "$NAIVE_KEY" "$NAIVE_DOMAIN"; then
-                warn "${SB_TEXT[142]}"; ENABLE_NAIVE=false
+                warn "${SB_TEXT[144]}"; ENABLE_NAIVE=false
             fi
         else
             if [ -z "$NAIVE_ACME_EMAIL" ]; then
-                echo "${SB_TEXT[143]}$NAIVE_DOMAIN${SB_TEXT[10]}"
+                echo "${SB_TEXT[145]}$NAIVE_DOMAIN${SB_TEXT[10]}"
                 prompt NAIVE_ACME_EMAIL; NAIVE_ACME_EMAIL="${NAIVE_ACME_EMAIL:-admin@$NAIVE_DOMAIN}"
             fi
         fi
@@ -7495,7 +7530,7 @@ fi
 # ShadowTLS 握手 SNI
 SHADOWTLS_SNI="${SHADOWTLS_SNI:-www.microsoft.com}"
 if $ENABLE_SHADOWTLS; then
-    echo "${SB_TEXT[144]}"
+    echo "${SB_TEXT[146]}"
     prompt _p; SHADOWTLS_SNI="$(echo "${_p:-$SHADOWTLS_SNI}" | tr -d '[:space:]')"
     valid_domain "$SHADOWTLS_SNI" || SHADOWTLS_SNI="www.microsoft.com"
 fi
@@ -7503,12 +7538,12 @@ fi
 # -----------------------
 # 在获取公网 IP 之前，询问连接ip和sni配置
 echo ""
-echo "${SB_TEXT[145]}"
+echo "${SB_TEXT[147]}"
 CUSTOM_IP="${CUSTOM_IP:-}"
 [ -n "$CUSTOM_IP" ] || prompt CUSTOM_IP
 CUSTOM_IP="$(echo "$CUSTOM_IP" | tr -d '[:space:]')"
 if [[ -n "$CUSTOM_IP" ]] && ! valid_ip "$CUSTOM_IP" && ! valid_domain "$CUSTOM_IP"; then
-    err "${SB_TEXT[146]} $CUSTOM_IP"
+    err "${SB_TEXT[148]} $CUSTOM_IP"
     exit 1
 fi
 
@@ -7516,11 +7551,11 @@ fi
 REALITY_SNI="${REALITY_SNI:-}"
 if $ENABLE_REALITY || $ENABLE_ANYTLS || $ENABLE_TROJAN_REALITY || $ENABLE_VMESS_REALITY; then
     echo ""
-    echo "${SB_TEXT[147]}"
+    echo "${SB_TEXT[149]}"
     [ -n "$REALITY_SNI" ] || prompt REALITY_SNI
     REALITY_SNI="$(echo "${REALITY_SNI:-addons.mozilla.org}" | tr -d '[:space:]')"
     if ! valid_domain "$REALITY_SNI"; then
-        err "${SB_TEXT[148]} $REALITY_SNI"
+        err "${SB_TEXT[150]} $REALITY_SNI"
         exit 1
     fi
 else
@@ -7529,134 +7564,134 @@ else
 fi
 
 
-if ! $ENABLE_NAIVE && ! grep -q '=true$' "$PROTOCOL_FILE"; then err "${SB_TEXT[149]}"; exit 1; fi
+if ! $ENABLE_NAIVE && ! grep -q '=true$' "$PROTOCOL_FILE"; then err "${SB_TEXT[151]}"; exit 1; fi
 get_config() {
-    info "${SB_TEXT[150]}"
+    info "${SB_TEXT[152]}"
 
     if $ENABLE_SS; then
-        info "${SB_TEXT[151]}"
+        info "${SB_TEXT[153]}"
         PORT_SS=$(ask_port "SS" "${SINGBOX_PORT_SS:-}")
         PSK_SS=$(ss_psk_for_method "$SS_METHOD")
-        info "${SB_TEXT[152]} $PORT_SS"
-        info "${SB_TEXT[153]} $SS_METHOD"
+        info "${SB_TEXT[154]} $PORT_SS"
+        info "${SB_TEXT[155]} $SS_METHOD"
         LISTEN_SS=$(ask_listen_addr)
-        info "${SB_TEXT[154]}"
+        info "${SB_TEXT[156]}"
     fi
 
     if $ENABLE_HY2; then
-        info "${SB_TEXT[155]}"
+        info "${SB_TEXT[157]}"
         PORT_HY2=$(ask_port "HY2" "${SINGBOX_PORT_HY2:-}")
         PSK_HY2=$(rand_pass)
-        info "${SB_TEXT[156]} $PORT_HY2"
+        info "${SB_TEXT[158]} $PORT_HY2"
         LISTEN_HY2=$(ask_listen_addr)
-        info "${SB_TEXT[157]}"
+        info "${SB_TEXT[159]}"
     fi
 
     if $ENABLE_TUIC; then
-        info "${SB_TEXT[158]}"
+        info "${SB_TEXT[160]}"
         PORT_TUIC=$(ask_port "TUIC" "${SINGBOX_PORT_TUIC:-}")
         PSK_TUIC=$(rand_pass)
         UUID_TUIC=$(rand_uuid)
-        info "${SB_TEXT[159]} $PORT_TUIC"
+        info "${SB_TEXT[161]} $PORT_TUIC"
         LISTEN_TUIC=$(ask_listen_addr)
-        info "${SB_TEXT[160]}"
+        info "${SB_TEXT[162]}"
     fi
 
     if $ENABLE_REALITY; then
-        info "${SB_TEXT[161]}"
+        info "${SB_TEXT[163]}"
         PORT_REALITY=$(ask_port "REALITY" "${SINGBOX_PORT_REALITY:-}")
         UUID=$(rand_uuid)
-        info "${SB_TEXT[162]} $PORT_REALITY"
+        info "${SB_TEXT[164]} $PORT_REALITY"
         LISTEN_REALITY=$(ask_listen_addr)
-        info "${SB_TEXT[163]}"
+        info "${SB_TEXT[165]}"
     fi
 
     if $ENABLE_VLESS_TLS; then
-        info "${SB_TEXT[164]}"
+        info "${SB_TEXT[166]}"
         PORT_VLESS_TLS=$(ask_port "VLESS_TLS" "${SINGBOX_PORT_VLESS_TLS:-}")
         UUID_VLESS_TLS=$(rand_uuid)
-        info "${SB_TEXT[165]} $PORT_VLESS_TLS"
+        info "${SB_TEXT[167]} $PORT_VLESS_TLS"
         LISTEN_VLESS_TLS=$(ask_listen_addr)
-        info "${SB_TEXT[166]}"
+        info "${SB_TEXT[168]}"
     fi
 
     if $ENABLE_ANYTLS; then
-        info "${SB_TEXT[167]}"
+        info "${SB_TEXT[169]}"
         PORT_ANYTLS=$(ask_port "ANYTLS" "${SINGBOX_PORT_ANYTLS:-}")
         ANYTLS_USER=$(openssl rand -hex 4)
         ANYTLS_PSK=$(openssl rand -base64 16)
 
-        info "${SB_TEXT[168]} $PORT_ANYTLS"
+        info "${SB_TEXT[170]} $PORT_ANYTLS"
 
         LISTEN_ANYTLS=$(ask_listen_addr)
-        info "${SB_TEXT[169]}"
+        info "${SB_TEXT[171]}"
     fi
 
     if $ENABLE_ANYTLS_TLS; then
-        info "${SB_TEXT[170]}"
+        info "${SB_TEXT[172]}"
         PORT_ANYTLS_TLS=$(ask_port "ANYTLS_TLS" "${SINGBOX_PORT_ANYTLS_TLS:-}")
         ANYTLS_TLS_USER=$(openssl rand -hex 4)
         ANYTLS_TLS_PSK=$(openssl rand -base64 16)
-        info "${SB_TEXT[171]} $PORT_ANYTLS_TLS"
+        info "${SB_TEXT[173]} $PORT_ANYTLS_TLS"
 
         LISTEN_ANYTLS_TLS=$(ask_listen_addr)
-        info "${SB_TEXT[172]}"
+        info "${SB_TEXT[174]}"
     fi
 
     if $ENABLE_TROJAN_TLS; then
-        info "${SB_TEXT[173]}"
+        info "${SB_TEXT[175]}"
         PORT_TROJAN_TLS=$(ask_port "TROJAN_TLS" "${SINGBOX_PORT_TROJAN_TLS:-}")
         PSK_TROJAN_TLS=$(rand_pass); LISTEN_TROJAN_TLS=$(ask_listen_addr)
-        info "${SB_TEXT[174]} $PORT_TROJAN_TLS${SB_TEXT[175]}"
+        info "${SB_TEXT[176]} $PORT_TROJAN_TLS${SB_TEXT[177]}"
     fi
     if $ENABLE_TROJAN_REALITY; then
-        info "${SB_TEXT[176]}"
+        info "${SB_TEXT[178]}"
         PORT_TROJAN_REALITY=$(ask_port "TROJAN_REALITY" "${SINGBOX_PORT_TROJAN_REALITY:-}")
         PSK_TROJAN_REALITY=$(rand_pass); LISTEN_TROJAN_REALITY=$(ask_listen_addr)
-        info "${SB_TEXT[177]} $PORT_TROJAN_REALITY${SB_TEXT[175]}"
+        info "${SB_TEXT[179]} $PORT_TROJAN_REALITY${SB_TEXT[177]}"
     fi
     if $ENABLE_VMESS_WS; then
-        info "${SB_TEXT[178]}"
+        info "${SB_TEXT[180]}"
         PORT_VMESS_WS=$(ask_port "VMESS_WS" "${SINGBOX_PORT_VMESS_WS:-}")
         UUID_VMESS_WS=$(rand_uuid); LISTEN_VMESS_WS=$(ask_listen_addr)
-        info "${SB_TEXT[179]} $PORT_VMESS_WS${SB_TEXT[180]} $VMESS_WS_PATH"
+        info "${SB_TEXT[181]} $PORT_VMESS_WS${SB_TEXT[182]} $VMESS_WS_PATH"
     fi
     if $ENABLE_VMESS_REALITY; then
-        info "${SB_TEXT[181]}"
+        info "${SB_TEXT[183]}"
         PORT_VMESS_REALITY=$(ask_port "VMESS_REALITY" "${SINGBOX_PORT_VMESS_REALITY:-}")
         UUID_VMESS_REALITY=$(rand_uuid); LISTEN_VMESS_REALITY=$(ask_listen_addr)
-        info "${SB_TEXT[182]} $PORT_VMESS_REALITY${SB_TEXT[183]}"
+        info "${SB_TEXT[184]} $PORT_VMESS_REALITY${SB_TEXT[185]}"
     fi
     if $ENABLE_NAIVE; then
-        info "${SB_TEXT[184]}"
+        info "${SB_TEXT[186]}"
         PORT_NAIVE=$(ask_port "NAIVE" "${SINGBOX_PORT_NAIVE:-}" 443)
         NAIVE_USER="naive$(openssl rand -hex 3)"; NAIVE_PSK=$(rand_pass); LISTEN_NAIVE=$(ask_listen_addr)
-        info "${SB_TEXT[185]} $PORT_NAIVE${SB_TEXT[186]} $NAIVE_DOMAIN${SB_TEXT[187]}"
+        info "${SB_TEXT[187]} $PORT_NAIVE${SB_TEXT[188]} $NAIVE_DOMAIN${SB_TEXT[189]}"
     fi
     if $ENABLE_SHADOWTLS; then
-        info "${SB_TEXT[188]}"
+        info "${SB_TEXT[190]}"
         PORT_SHADOWTLS=$(ask_port "SHADOWTLS" "${SINGBOX_PORT_SHADOWTLS:-}")
         PSK_SHADOWTLS=$(rand_pass); LISTEN_SHADOWTLS=$(ask_listen_addr)
-        info "${SB_TEXT[189]} $PORT_SHADOWTLS${SB_TEXT[190]} ${PORT_SS:-}"
+        info "${SB_TEXT[191]} $PORT_SHADOWTLS${SB_TEXT[192]} ${PORT_SS:-}"
     fi
     if $ENABLE_SOCKS; then
-        info "${SB_TEXT[191]}"
+        info "${SB_TEXT[193]}"
         PORT_SOCKS=$(ask_port "SOCKS" "${SINGBOX_PORT_SOCKS:-}")
         SOCKS_USER="socks$(openssl rand -hex 3)"; SOCKS_PSK=$(rand_pass); LISTEN_SOCKS=$(ask_listen_addr)
-        info "${SB_TEXT[192]} $PORT_SOCKS${SB_TEXT[187]}"
+        info "${SB_TEXT[194]} $PORT_SOCKS${SB_TEXT[189]}"
     fi
     if $ENABLE_HTTP; then
-        info "${SB_TEXT[193]}"
+        info "${SB_TEXT[195]}"
         PORT_HTTP=$(ask_port "HTTP" "${SINGBOX_PORT_HTTP:-}")
         HTTP_USER="http$(openssl rand -hex 3)"; HTTP_PSK=$(rand_pass); LISTEN_HTTP=$(ask_listen_addr)
-        info "${SB_TEXT[194]} $PORT_HTTP${SB_TEXT[187]}"
+        info "${SB_TEXT[196]} $PORT_HTTP${SB_TEXT[189]}"
     fi
     if $ENABLE_WIREGUARD; then
-        info "${SB_TEXT[195]}"
+        info "${SB_TEXT[197]}"
         PORT_WIREGUARD=$(ask_port "WIREGUARD" "${SINGBOX_PORT_WIREGUARD:-}" 51820)
-        info "${SB_TEXT[196]} $PORT_WIREGUARD${SB_TEXT[197]}"
+        info "${SB_TEXT[198]} $PORT_WIREGUARD${SB_TEXT[199]}"
     fi
-    info "${SB_TEXT[198]}"
+    info "${SB_TEXT[200]}"
 }
 
 get_config
@@ -7664,16 +7699,16 @@ get_config
 # -----------------------
 # 安装 sing-box
 install_singbox() {
-    info "${SB_TEXT[199]}"
+    info "${SB_TEXT[201]}"
 
     if command -v sing-box >/dev/null 2>&1; then
         CURRENT_VERSION=$(sing-box version 2>/dev/null | head -1 || echo "unknown")
-        warn "${SB_TEXT[200]} $CURRENT_VERSION"
+        warn "${SB_TEXT[202]} $CURRENT_VERSION"
         REINSTALL=y
         if [[ "$SINGBOX_VERSION" != latest && "$(binary_version "$(command -v sing-box)")" == "$SINGBOX_VERSION" ]]; then
-            prompt -p "${SB_TEXT[201]} " REINSTALL
+            prompt -p "${SB_TEXT[203]} " REINSTALL
             if [[ ! "$REINSTALL" =~ ^[Yy]$ ]]; then
-                info "${SB_TEXT[202]}"
+                info "${SB_TEXT[204]}"
                 return 0
             fi
         fi
@@ -7687,31 +7722,31 @@ install_singbox
 # 生成 Reality 密钥对（必须在 sing-box 安装之后）
 generate_reality_keys() {
     if ! $ENABLE_REALITY && ! $ENABLE_ANYTLS && ! $ENABLE_TROJAN_REALITY && ! $ENABLE_VMESS_REALITY; then
-        info "${SB_TEXT[203]}"
+        info "${SB_TEXT[205]}"
         return 0
     fi
 
-    info "${SB_TEXT[204]}"
+    info "${SB_TEXT[206]}"
 
     if ! command -v sing-box >/dev/null 2>&1; then
-        err "${SB_TEXT[205]}"
+        err "${SB_TEXT[207]}"
         exit 1
     fi
 
     REALITY_KEYS=$(sing-box generate reality-keypair) || {
-        err "${SB_TEXT[206]}"
+        err "${SB_TEXT[208]}"
         exit 1
     }
 
     REALITY_PK=$(echo "$REALITY_KEYS" | grep "PrivateKey" | awk '{print $NF}' | tr -d '\r')
     REALITY_PUB=$(echo "$REALITY_KEYS" | grep "PublicKey" | awk '{print $NF}' | tr -d '\r')
     REALITY_SID=$(sing-box generate rand 8 --hex) || {
-        err "${SB_TEXT[207]}"
+        err "${SB_TEXT[209]}"
         exit 1
     }
 
     if [ -z "$REALITY_PK" ] || [ -z "$REALITY_PUB" ] || [ -z "$REALITY_SID" ]; then
-        err "${SB_TEXT[208]}"
+        err "${SB_TEXT[210]}"
         exit 1
     fi
 
@@ -7719,21 +7754,21 @@ generate_reality_keys() {
     echo -n "$REALITY_PUB" > "$STATE/.reality_pub"
     echo -n "$REALITY_SID" > "$STATE/.reality_sid"
 
-    info "${SB_TEXT[209]}"
+    info "${SB_TEXT[211]}"
 }
 
 generate_reality_keys
 
 generate_cert() {
     if ! $ENABLE_HY2 && ! $ENABLE_TUIC && ! $ENABLE_VLESS_TLS && ! $ENABLE_ANYTLS_TLS && ! $ENABLE_TROJAN_TLS && ! $ENABLE_VMESS_WS; then
-        info "${SB_TEXT[210]}"
+        info "${SB_TEXT[212]}"
         return 0
     fi
     ensure_cert
 }
 generate_cert
 create_config() {
-    info "${SB_TEXT[211]} $CONFIG_PATH"
+    info "${SB_TEXT[213]} $CONFIG_PATH"
     mkdir -p "$(dirname "$CONFIG_PATH")"
     # 用 jq -n 逐个生成 inbound 后组装，避免 sed 占位符拼接的注入/转义脆弱性
     local INBOUNDS_FILE ENDPOINTS_FILE ONE_FILE
@@ -7883,7 +7918,7 @@ create_config() {
     fi
 
     if $ENABLE_WIREGUARD; then
-        generate_wg_keys || { err "${SB_TEXT[212]}"; exit 1; }
+        generate_wg_keys || { err "${SB_TEXT[214]}"; exit 1; }
         jq -n --argjson port "$PORT_WIREGUARD" --arg pk "$WG_SERVER_PK" --arg peer_pub "$WG_PEER_PUB" \
             '{type:"wireguard",tag:"wireguard-in",listen_port:$port,address:["10.66.66.1/24"],private_key:$pk,
               peers:[{public_key:$peer_pub,allowed_ips:["10.66.66.2/32"]}]}' > "$ONE_FILE"
@@ -8037,7 +8072,7 @@ WG_PEER_PUB=$WG_PEER_PUB
 CACHEEOF
 
     echo "CUSTOM_IP=$CUSTOM_IP" >> "$STATE/.config_cache"
-    info "${SB_TEXT[213]} $STATE/.config_cache"
+    info "${SB_TEXT[215]} $STATE/.config_cache"
 }
 
 # WireGuard 密钥对（服务端 + 预置 peer），客户端配置写 $STATE/wireguard-client.conf
@@ -8053,7 +8088,7 @@ generate_wg_keys() {
         WG_SERVER_PK=$(wg genkey); WG_SERVER_PUB=$(echo "$WG_SERVER_PK" | wg pubkey)
         WG_PEER_PK=$(wg genkey); WG_PEER_PUB=$(echo "$WG_PEER_PK" | wg pubkey)
     else
-        err "${SB_TEXT[214]}"
+        err "${SB_TEXT[216]}"
         return 1
     fi
     [[ -n "$WG_SERVER_PK" && -n "$WG_PEER_PK" && -n "$WG_SERVER_PUB" && -n "$WG_PEER_PUB" ]] || return 1
@@ -8084,13 +8119,13 @@ get_public_ip() {
 # 如果用户提供了 CUSTOM_IP，则优先使用；否则自动检测出口 IP
 if [ -n "${CUSTOM_IP:-}" ]; then
     PUB_IP="$CUSTOM_IP"
-    info "${SB_TEXT[215]} $PUB_IP"
+    info "${SB_TEXT[217]} $PUB_IP"
 else
     PUB_IP=$(get_public_ip || echo "YOUR_SERVER_IP")
     if [ "$PUB_IP" = "YOUR_SERVER_IP" ]; then
-        warn "${SB_TEXT[216]}"
+        warn "${SB_TEXT[218]}"
     else
-        info "${SB_TEXT[217]} $PUB_IP"
+        info "${SB_TEXT[219]} $PUB_IP"
     fi
 fi
 
@@ -8098,11 +8133,11 @@ fi
 # IPv6 公网地址探测（仅提示，不改变节点链接；有 IPv6 时客户端可用它直连）
 PUB_IP6=$(curl -6 -s --max-time 5 https://api6.ipify.org 2>/dev/null | tr -d '[:space:]' || true)
 if [[ "$PUB_IP6" == *:* ]]; then
-    info "${SB_TEXT[218]} $PUB_IP6${SB_TEXT[219]}$PUB_IP6]${SB_TEXT[69]}"
+    info "${SB_TEXT[220]} $PUB_IP6${SB_TEXT[221]}$PUB_IP6]${SB_TEXT[71]}"
 fi
 
 # 防火墙/安全组提醒
-warn "${SB_TEXT[220]}"
+warn "${SB_TEXT[222]}"
 
 render_links() {
     local host="$PUB_IP" insecure="" skip_verify=""
@@ -8127,9 +8162,9 @@ render_links() {
         echo "=== Hysteria2 (HY2) ==="
         echo "hy2://${hy2_encoded}@${host}:${PORT_HY2}/?${hy2_q}#hy2${suffix}"
         if [ -n "${HY2_MPORT:-}" ]; then
-            echo "${SB_TEXT[221]} ${HY2_MPORT}${SB_TEXT[222]} ${PORT_HY2}${SB_TEXT[223]}"
+            echo "${SB_TEXT[223]} ${HY2_MPORT}${SB_TEXT[224]} ${PORT_HY2}${SB_TEXT[225]}"
             echo "  iptables -t nat -A PREROUTING -p udp --dport ${HY2_MPORT/-/:/} -j REDIRECT --to-ports ${PORT_HY2}"
-            echo "  ${SB_TEXT[224]} ${HY2_MPORT} redirect to :${PORT_HY2} ${SB_TEXT[69]}"
+            echo "  ${SB_TEXT[226]} ${HY2_MPORT} redirect to :${PORT_HY2} ${SB_TEXT[71]}"
         fi
         echo ""
     fi
@@ -8213,9 +8248,9 @@ render_links() {
     fi
 
     if $ENABLE_SHADOWTLS; then
-        echo "${SB_TEXT[225]}"
+        echo "${SB_TEXT[227]}"
         echo "shadowtls://$(url_encode "$PSK_SHADOWTLS")@${host}:${PORT_SHADOWTLS}?sni=${SHADOWTLS_SNI:-www.microsoft.com}&version=3#shadowtls${suffix}"
-        echo "${SB_TEXT[226]} ${PORT_SS:-}${SB_TEXT[227]} ${SS_METHOD}${SB_TEXT[228]}"
+        echo "${SB_TEXT[228]} ${PORT_SS:-}${SB_TEXT[229]} ${SS_METHOD}${SB_TEXT[230]}"
         echo ""
     fi
 
@@ -8226,14 +8261,14 @@ render_links() {
     fi
 
     if $ENABLE_HTTP; then
-        echo "${SB_TEXT[229]}"
+        echo "${SB_TEXT[231]}"
         echo "http://$(url_encode "$HTTP_USER"):$(url_encode "$HTTP_PSK")@${host}:${PORT_HTTP}#http${suffix}"
         echo ""
     fi
 
     if $ENABLE_WIREGUARD; then
         echo "=== WireGuard ==="
-        echo "${SB_TEXT[230]}"
+        echo "${SB_TEXT[232]}"
         echo ""
     fi
 }
@@ -8255,18 +8290,18 @@ AllowedIPs = 0.0.0.0/0, ::/0
 PersistentKeepalive = 25
 WGCONF
     chmod 600 /etc/sing-box/wireguard-client.conf
-    info "${SB_TEXT[231]}"
+    info "${SB_TEXT[233]}"
 }
 
 # 终端二维码（qrencode 存在时）
 show_qr_codes() {
     if ! command -v qrencode >/dev/null 2>&1; then
-        info "${SB_TEXT[232]}"
+        info "${SB_TEXT[234]}"
         return 0
     fi
     local line
     { render_links | grep -E '^(ss|hy2|tuic|vless|anytls|trojan|vmess|naive\+https|shadowtls|socks5|http)://' || true; } | while IFS= read -r line; do
-        echo "${SB_TEXT[233]} $line"
+        echo "${SB_TEXT[235]} $line"
         qrencode -t ANSIUTF8 "$line" || true
     done
 }
@@ -8278,30 +8313,30 @@ if [[ "$SHOW_SECRETS" == 1 ]]; then
     cat "$LIVE/uris.txt"
     show_qr_codes
 fi
-info "${SB_TEXT[234]} $SERVICE_PATH"
-info "${SB_TEXT[235]} $LIVE${SB_TEXT[236]}"
+info "${SB_TEXT[236]} $SERVICE_PATH"
+info "${SB_TEXT[237]} $LIVE${SB_TEXT[238]}"
 echo ""
-info "${SB_TEXT[237]} $INIT_SYS${SB_TEXT[10]}"
+info "${SB_TEXT[239]} $INIT_SYS${SB_TEXT[10]}"
 case "$INIT_SYS" in
     systemd)
-        echo "   ${SB_TEXT[238]}"
-        echo "   ${SB_TEXT[239]}" ;;
-    openrc)
         echo "   ${SB_TEXT[240]}"
         echo "   ${SB_TEXT[241]}" ;;
-    procd)
+    openrc)
         echo "   ${SB_TEXT[242]}"
         echo "   ${SB_TEXT[243]}" ;;
-    runit)
+    procd)
         echo "   ${SB_TEXT[244]}"
         echo "   ${SB_TEXT[245]}" ;;
-    *)
+    runit)
         echo "   ${SB_TEXT[246]}"
-        echo "   ${SB_TEXT[241]}" ;;
+        echo "   ${SB_TEXT[247]}" ;;
+    *)
+        echo "   ${SB_TEXT[248]}"
+        echo "   ${SB_TEXT[243]}" ;;
 esac
 echo ""
 echo "=========================================="
 
 # -----------------------
 install_panel
-info "${SB_TEXT[247]}"
+info "${SB_TEXT[249]}"

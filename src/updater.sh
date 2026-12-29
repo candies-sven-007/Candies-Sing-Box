@@ -10,7 +10,7 @@ if [[ $# -gt 0 && "$1" != -* ]]; then
     panel_source=$1
     shift
 fi
-init_language installer --panel-only "$@"
+init_language updater "$@"
 [[ "$(id -u)" == 0 ]] || { err "此脚本需要 root 权限"; exit 1; }
 acquire_lock
 [[ -s "$CONFIG_PATH" ]] || { err "没有现有配置"; exit 1; }

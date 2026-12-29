@@ -860,6 +860,8 @@ set_language() {
             '安装路径或版本验证失败'
             '已验证'
             '正在创建 candies-sb 管理面板:'
+            '找不到安装脚本:'
+            '安装脚本中没有有效的管理面板'
             '管理面板备份失败'
             '旧面板备份'
             '可直接使用'
@@ -910,6 +912,8 @@ set_language() {
             '安裝路徑或版本驗證失敗'
             '已驗證'
             '正在建立 candies-sb 管理面板:'
+            '找不到安裝指令碼:'
+            '安裝指令碼中沒有有效的管理面板'
             '管理面板備份失敗'
             '舊面板備份'
             '可直接使用'
@@ -960,6 +964,8 @@ set_language() {
             'インストール先またはバージョンの検証に失敗しました'
             '検証済み'
             'candies-sb 管理パネルをインストール中:'
+            'インストーラーが見つかりません:'
+            'インストーラーに有効な管理パネルがありません'
             '管理パネルのバックアップに失敗しました'
             '旧管理パネルの保存先'
             '直接実行:'
@@ -1010,6 +1016,8 @@ set_language() {
             'Installation path or version check failed'
             Verified
             'Installing the candies-sb panel:'
+            'Missing installer:'
+            'Invalid panel source'
             'Panel backup failed'
             'Previous panel saved to'
             'Run directly:'
@@ -1053,6 +1061,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -1063,15 +1080,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -1093,10 +1110,10 @@ mkdir -p /usr/local/bin
 panel_tmp=$(mktemp "$SB_PATH.new.XXXXXXXX")
 trap 'rm -f "$panel_tmp"' EXIT
 if [[ -n "${panel_source:-}" ]]; then
-    [[ -f "$panel_source" ]] || { err "Missing installer: $panel_source"; exit 1; }
+    [[ -f "$panel_source" ]] || { err "${SB_TEXT[41]} $panel_source"; exit 1; }
     awk '/^cat .*<<.SB_SCRIPT.$/ {inside=1; next} /^SB_SCRIPT$/ && inside {exit} inside' "$panel_source" > "$panel_tmp"
     grep -q '^action_add_protocol()' "$panel_tmp" && grep -q '^show_menu()' "$panel_tmp" ||
-        { err "Invalid panel source"; exit 1; }
+        { err "${SB_TEXT[42]}"; exit 1; }
 else
 cat > "$panel_tmp" <<'SB_SCRIPT'
 #!/usr/bin/env bash
@@ -3110,6 +3127,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -3120,15 +3146,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -5880,6 +5906,15 @@ choose_language() {
     done
 }
 
+language_usage() {
+    local args=""
+    case "$1" in
+        installer) args=' [--panel-only]' ;;
+        updater) args=' [install.sh]' ;;
+    esac
+    printf '%s%s [--lang zh_CN|zh_TW|ja|en]\n' "${0##*/}" "$args"
+}
+
 init_language() {
     local entry=$1 requested="${CANDIES_LANG:-${LANG_CODE:-}}" ask=0
     shift
@@ -5890,15 +5925,15 @@ init_language() {
     load_saved_language
     while (( $# )); do
         case "$1" in
-            --panel-only) [[ "$entry" == installer ]] || exit 2; panel_only=1 ;;
+            --panel-only) [[ "$entry" == installer || "$entry" == updater ]] || exit 2; panel_only=1 ;;
             --lang|--language)
                 shift
                 [[ -n "${1:-}" ]] || { err "--lang zh_CN|zh_TW|ja|en"; exit 2; }
                 requested=$1
                 [[ "$entry" != panel ]] || language_only=1 ;;
             --lang=?*) requested=${1#*=}; [[ "$entry" != panel ]] || language_only=1 ;;
-            --help|-h) printf '%s\n' "$entry [--lang zh_CN|zh_TW|ja|en]" "installer: --panel-only"; exit 0 ;;
-            *) err "Unknown option: $1"; exit 2 ;;
+            --help|-h) language_usage "$entry"; exit 0 ;;
+            *) err "$1"; language_usage "$entry" >&2; exit 2 ;;
         esac
         shift
     done
@@ -6168,27 +6203,27 @@ fi
 bash -n "$panel_tmp"
 if [[ -f "$SB_PATH" ]]; then
     old_panel=$(mktemp "$SB_PATH.bak.XXXXXXXX")
-    cp "$SB_PATH" "$old_panel" || { err "${SB_TEXT[41]}"; exit 1; }
+    cp "$SB_PATH" "$old_panel" || { err "${SB_TEXT[43]}"; exit 1; }
     chmod 700 "$old_panel"
-    info "${SB_TEXT[42]} $old_panel"
+    info "${SB_TEXT[44]} $old_panel"
 fi
 chmod 700 "$panel_tmp"
 mv -f "$panel_tmp" "$SB_PATH"
 trap - EXIT
-ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "${SB_TEXT[43]} $SB_PATH"
-info "${SB_TEXT[44]}"
+ln -sf /usr/local/bin/candies-sb /usr/bin/candies-sb || warn "${SB_TEXT[45]} $SB_PATH"
+info "${SB_TEXT[46]}"
 }
 panel_source=""
 if [[ $# -gt 0 && "$1" != -* ]]; then
     panel_source=$1
     shift
 fi
-init_language installer --panel-only "$@"
-[[ "$(id -u)" == 0 ]] || { err "${SB_TEXT[45]}"; exit 1; }
+init_language updater "$@"
+[[ "$(id -u)" == 0 ]] || { err "${SB_TEXT[47]}"; exit 1; }
 acquire_lock
-[[ -s "$CONFIG_PATH" ]] || { err "${SB_TEXT[46]}"; exit 1; }
+[[ -s "$CONFIG_PATH" ]] || { err "${SB_TEXT[48]}"; exit 1; }
 for dep in sing-box jq openssl ss; do
-    command -v "$dep" >/dev/null || { err "${SB_TEXT[47]} $dep"; exit 1; }
+    command -v "$dep" >/dev/null || { err "${SB_TEXT[49]} $dep"; exit 1; }
 done
 install_panel
 if [[ "$language_explicit" == 1 ]]; then save_language "$LIVE"; fi
